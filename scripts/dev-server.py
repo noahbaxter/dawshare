@@ -16,6 +16,8 @@ manage it yourself.
 
 import argparse
 import atexit
+import errno
+import os
 import json
 import re
 import secrets
@@ -36,6 +38,8 @@ from pathlib import Path
 SFU_BASE = "http://localhost:8889"      # mediamtx WebRTC endpoint
 SFU_API = "http://localhost:9997"       # mediamtx control API
 SFU_CONFIG = Path(__file__).resolve().parent.parent / "mediamtx.yml"
+PIDFILE = Path(__file__).resolve().parent.parent / ".dev-server.pid"
+PORT_SEARCH = range(8080, 8180)
 
 LISTENER = Path(__file__).resolve().parent.parent / "listener" / "index.html"
 
@@ -63,6 +67,78 @@ def save_sessions() -> None:
 
 # session id -> {"stream": str, "password": str}
 sessions: dict[str, dict] = load_sessions()
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError as err:
+        return err.errno == errno.EPERM
+    return True
+
+
+def terminate(pid: int, label: str) -> None:
+    if pid <= 0 or pid == os.getpid() or not alive(pid):
+        return
+
+    print(f"  cleaning up stale {label} (pid {pid})")
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        return
+
+    for _ in range(20):
+        if not alive(pid):
+            return
+        time.sleep(0.1)
+
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def cleanup_previous() -> None:
+    """Reap whatever a previous run left behind.
+
+    A crashed or Ctrl-C'd run can leave mediamtx holding :8889 and an old
+    control plane holding its port, which then present as confusing failures
+    rather than as leftovers. Matching is deliberately narrow: only this script
+    and a mediamtx launched with this repo's config are ever signalled.
+    """
+    if PIDFILE.exists():
+        try:
+            record = json.loads(PIDFILE.read_text())
+            terminate(int(record.get("sfu", 0)), "mediamtx")
+            terminate(int(record.get("server", 0)), "control plane")
+        except (OSError, ValueError, TypeError):
+            pass
+        PIDFILE.unlink(missing_ok=True)
+
+    # The pid file is missing after a hard kill, so also sweep by command line.
+    for pattern, label in ((str(SFU_CONFIG), "mediamtx"),
+                           (str(Path(__file__).resolve()), "control plane")):
+        try:
+            found = subprocess.run(["pgrep", "-f", pattern],
+                                   capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            continue
+
+        for line in found.stdout.split():
+            try:
+                terminate(int(line), label)
+            except ValueError:
+                pass
+
+
+def write_pidfile(sfu: subprocess.Popen | None) -> None:
+    try:
+        PIDFILE.write_text(json.dumps({
+            "server": os.getpid(),
+            "sfu": sfu.pid if sfu else 0,
+        }))
+    except OSError:
+        pass
 
 
 def port_open(port: int) -> bool:
@@ -248,7 +324,8 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(line_buffering=True)
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--port", type=int, default=None,
+                        help="default: first free port from 8080")
     parser.add_argument("--no-sfu", action="store_true",
                         help="do not start or adopt mediamtx")
     args = parser.parse_args()
@@ -256,21 +333,37 @@ if __name__ == "__main__":
     if not LISTENER.exists():
         raise SystemExit(f"listener page missing: {LISTENER}")
 
-    try:
-        server = HTTPServer(("127.0.0.1", args.port), Handler)
-    except OSError as err:
-        # Binding failure used to be near invisible: the port's existing owner
-        # answered every request with its own 404s, which reads like a broken
-        # control plane rather than a busy port.
-        sys.exit(
-            f"cannot bind port {args.port}: {err}\n"
-            f"something else is already listening. Free it, or pass --port 8081 "
-            f"and use that URL in the plugin."
-        )
+    print("checking for leftovers from a previous run")
+    cleanup_previous()
+
+    if args.port is not None:
+        # An explicit port is a request, not a hint: fall back silently and the
+        # plugin's saved Server URL quietly points at nothing.
+        try:
+            server = HTTPServer(("127.0.0.1", args.port), Handler)
+        except OSError as err:
+            sys.exit(
+                f"cannot bind port {args.port}: {err}\n"
+                f"something else is already listening. Free it, or omit --port "
+                f"to pick a free one automatically."
+            )
+    else:
+        server = None
+        for candidate in PORT_SEARCH:
+            try:
+                server = HTTPServer(("127.0.0.1", candidate), Handler)
+                break
+            except OSError:
+                continue
+
+        if server is None:
+            sys.exit(f"no free port in {PORT_SEARCH.start}-{PORT_SEARCH.stop - 1}")
 
     sfu = None if args.no_sfu else start_sfu()
     # Registered before serve_forever so an unhandled error still reaps the child.
     atexit.register(stop_sfu, sfu)
+    atexit.register(lambda: PIDFILE.unlink(missing_ok=True))
+    write_pidfile(sfu)
 
     def shutdown(*_):
         raise KeyboardInterrupt
@@ -280,7 +373,7 @@ if __name__ == "__main__":
     if sessions:
         print(f"recovered {len(sessions)} session(s) from {STORE.name}")
 
-    server.public_base = f"http://localhost:{args.port}"
+    server.public_base = f"http://localhost:{server.server_address[1]}"
     print()
     print(f"  set the plugin's Server field to  {server.public_base}")
     print()

@@ -116,3 +116,4 @@ docs/
 auto.crt
 auto.key
 .dev-sessions.json
+.dev-server.pid

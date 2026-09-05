@@ -44,12 +44,17 @@ waits for a deploy.
 ```bash
 brew install mediamtx
 cd /path/to/dawshare
-./scripts/dev-server.py    # starts mediamtx too; --port 8099 if 8080 is taken
+./scripts/dev.sh
 ```
 
-That one command runs the whole stack: mediamtx, the control plane, and the
-listener page. An already-running mediamtx is adopted rather than fought with;
-`--no-sfu` leaves it alone entirely. Stopping the script stops what it started.
+That runs the whole stack: mediamtx, the control plane, and the listener page.
+It picks a free port and prints it, reaps anything a previous crashed run left
+holding a port, and adopts an already-running mediamtx rather than fighting it.
+Stopping the script stops what it started.
+
+`--port 8099` insists on a port and fails rather than falling back, since a
+silent fallback would leave the plugin's saved Server URL pointing at nothing.
+`--no-sfu` leaves mediamtx alone entirely.
 
 Then load DawShare on your master bus, open Settings, set **Server** to
 `http://localhost:8080`, and hit Go Live. Copy the link into a browser tab.
