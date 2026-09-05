@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
-project(dawshare_unit_tests LANGUAGES C CXX)
+# VERSION is not decoration: libSRTP reads CMAKE_PROJECT_VERSION (the top-level
+# project's) and fails to configure when it is empty.
+project(dawshare_unit_tests VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,7 +27,44 @@ set(PROJECT_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
 add_executable(unit_tests
     test_parameters.cpp
     test_version_compare.cpp
+    test_stream_encoder.cpp
     ${PROJECT_SRC_DIR}/PluginProcessor.cpp
+    ${PROJECT_SRC_DIR}/net/WhipPublisher.cpp
+    ${PROJECT_SRC_DIR}/net/SessionClient.cpp
+    ${PROJECT_SRC_DIR}/audio/OpusStreamEncoder.cpp
+)
+
+# Same streaming dependencies the plugin links, built from source.
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(OPUS_BUILD_SHARED_LIBRARY OFF CACHE BOOL "" FORCE)
+set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/opus opus_build EXCLUDE_FROM_ALL)
+
+set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+add_compile_definitions(MBEDTLS_USER_CONFIG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/mbedtls_user_config.h")
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/mbedtls mbedtls_build EXCLUDE_FROM_ALL)
+
+if(NOT TARGET MbedTLS::MbedTLS)
+    add_library(MbedTLS::MbedTLS INTERFACE IMPORTED GLOBAL)
+    target_link_libraries(MbedTLS::MbedTLS INTERFACE mbedtls mbedx509 mbedcrypto)
+endif()
+
+set(USE_MBEDTLS ON CACHE BOOL "" FORCE)
+set(ENABLE_MBEDTLS OFF CACHE BOOL "" FORCE)
+set(ENABLE_OPENSSL OFF CACHE BOOL "" FORCE)
+set(ENABLE_NSS OFF CACHE BOOL "" FORCE)
+set(NO_EXAMPLES ON CACHE BOOL "" FORCE)
+set(NO_TESTS ON CACHE BOOL "" FORCE)
+set(NO_WEBSOCKET ON CACHE BOOL "" FORCE)
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/libdatachannel ldc_build EXCLUDE_FROM_ALL)
+unset(CMAKE_POLICY_VERSION_MINIMUM)
+
+target_link_libraries(unit_tests PRIVATE
+    LibDataChannel::LibDataChannelStatic
+    Opus::opus
 )
 
 target_include_directories(unit_tests PRIVATE
