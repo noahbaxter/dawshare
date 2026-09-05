@@ -35,6 +35,21 @@ git submodule update --init --recursive
 Everything links statically, including Mbed TLS and Opus. There is no system
 dependency to install.
 
+## Testing locally
+
+No deploy needed. Browsers allow WebRTC over plain http on localhost, so the
+whole path runs on one machine. A phone on the LAN needs real TLS, so that part
+waits for a deploy.
+
+```bash
+brew install mediamtx
+mediamtx &                 # WHIP/WHEP on :8889
+./scripts/dev-server.py    # control plane + listener page on :8080
+```
+
+Then load DawShare on your master bus, open Settings, set **Server** to
+`http://localhost:8080`, and hit Go Live. Copy the link into a browser tab.
+
 ## Deploying the server
 
 You need an SFU that speaks WHIP in and WHEP out. Both of these work:
