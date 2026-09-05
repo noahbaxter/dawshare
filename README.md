@@ -51,6 +51,13 @@ mediamtx &                 # WHIP/WHEP on :8889
 Then load DawShare on your master bus, open Settings, set **Server** to
 `http://localhost:8080`, and hit Go Live. Copy the link into a browser tab.
 
+The meter moves as soon as the plugin sees audio, before you go live, so an
+idle meter means the plugin is on the wrong bus rather than the stream being
+broken. The listener page has its own meter fed from the received audio: if
+that one moves, audio genuinely arrived.
+
+Set a password in Settings to gate the link. Leave it blank for an open one.
+
 ## Deploying the server
 
 You need an SFU that speaks WHIP in and WHEP out. Both of these work:
