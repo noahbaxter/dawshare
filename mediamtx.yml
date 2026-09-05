@@ -23,3 +23,10 @@ srt: no
 moq: no
 
 logLevel: info
+
+# Without this, mediamtx has zero paths configured and refuses every publisher,
+# so WHIP fails and WHEP then returns 400 because nothing is being published.
+# Session names are generated per broadcast, so they cannot be listed ahead of
+# time and a catch-all is required.
+paths:
+  all_others:
