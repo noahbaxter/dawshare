@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 #include <unordered_map>
 #include "util/ProcessBlockProbe.h"
+#include "net/WhipPublisher.h"
 
 class DawShareProcessor : public juce::AudioProcessor,
                              private juce::AsyncUpdater,
@@ -41,6 +42,9 @@ public:
 
     juce::AudioProcessorValueTreeState& getAPVTS() { return apvts; }
 
+    dawshare::WhipPublisher& getPublisher() { return publisher; }
+
+
 protected:
     // Call in prepareToPlay to enable smoothing for a parameter
     void enableSmoothing(const juce::String& paramId, double smoothingTimeSeconds = 0.02);
@@ -66,6 +70,9 @@ private:
     // Debug-only audio-callback diagnostics (no-op in release): timing budget,
     // late callbacks, NaN/Inf, peaks. Logs to /tmp/<plugin>_timing.log.
     plugin_util::ProcessBlockProbe blockProbe;
+
+    dawshare::WhipPublisher publisher;
+
 
     juce::AudioProcessorValueTreeState apvts;
     std::unordered_map<juce::String, juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear>> smoothers;
