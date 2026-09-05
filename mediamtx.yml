@@ -1,0 +1,25 @@
+# Local SFU config for testing DawShare.
+#
+#   mediamtx /path/to/dawshare/mediamtx.yml
+#
+# The control API is the reason this file exists: it is off by default, and
+# without it the listener count silently reads 0 forever rather than failing in
+# any visible way.
+
+api: yes
+apiAddress: :9997
+
+webrtc: yes
+webrtcAddress: :8889
+
+# Everything else off. DawShare only ever speaks WHIP/WHEP, and the defaults
+# otherwise claim nine more ports (1935, 8554, 8000, 8001, 8888, 8890, 8892,
+# 8893) for protocols nothing here uses. MoQ in particular also generates a TLS
+# certificate on first run, which is pure noise for this.
+rtsp: no
+rtmp: no
+hls: no
+srt: no
+moq: no
+
+logLevel: info
