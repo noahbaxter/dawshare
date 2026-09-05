@@ -7,37 +7,38 @@ from pedalboard import load_plugin
 # NaN/Inf Defense Tests
 # =============================================================================
 
-def test_nan_input_produces_finite_output(plugin_path):
-    """Plugin should handle NaN input gracefully."""
+# A tap does not launder the master bus. If NaN or Inf arrives, it leaves again
+# unchanged: silently cleaning it would hide a bug upstream and make the plugin
+# non-transparent. The stream copy IS sanitised, in WhipPublisher::pushAudio,
+# because a non-finite sample reaching opus_encode_float corrupts the stream for
+# every listener. These tests pin the host-side half of that contract.
+
+def test_nan_input_passes_through_unchanged(plugin_path):
+    """NaN in the host buffer is left alone, not silently zeroed."""
     plugin = load_plugin(plugin_path)
     plugin.gain_db = 0.0
 
     input_audio = np.array([[np.nan, 0.5, np.nan, -0.5, np.nan]], dtype=np.float32)
-    output = plugin.process(input_audio, 44100)
+    output = plugin.process(input_audio.copy(), 44100)
 
-    assert np.all(np.isfinite(output)), "Output contains NaN or Inf values"
+    assert output.shape == input_audio.shape
+    assert np.array_equal(np.isnan(output), np.isnan(input_audio)), \
+        "Plugin changed which samples are NaN"
+    finite = ~np.isnan(input_audio)
+    np.testing.assert_allclose(output[finite], input_audio[finite], rtol=0, atol=1e-7)
 
 
-def test_inf_input_produces_finite_output(plugin_path):
-    """Plugin should handle Inf input gracefully."""
+def test_inf_input_does_not_crash(plugin_path):
+    """Inf must not crash the plugin or corrupt neighbouring samples."""
     plugin = load_plugin(plugin_path)
     plugin.gain_db = 0.0
 
     input_audio = np.array([[np.inf, 0.5, -np.inf, -0.5, np.inf]], dtype=np.float32)
-    output = plugin.process(input_audio, 44100)
+    output = plugin.process(input_audio.copy(), 44100)
 
-    assert np.all(np.isfinite(output)), "Output contains NaN or Inf values"
-
-
-def test_mixed_bad_values_produce_finite_output(plugin_path):
-    """Plugin should handle mixed NaN/Inf input gracefully."""
-    plugin = load_plugin(plugin_path)
-    plugin.gain_db = 6.0
-
-    input_audio = np.array([[np.nan, np.inf, -np.inf, 0.5, np.nan]], dtype=np.float32)
-    output = plugin.process(input_audio, 44100)
-
-    assert np.all(np.isfinite(output)), "Output contains NaN or Inf values"
+    assert output.shape == input_audio.shape
+    finite = np.isfinite(input_audio)
+    np.testing.assert_allclose(output[finite], input_audio[finite], rtol=0, atol=1e-7)
 
 
 # =============================================================================
@@ -59,7 +60,7 @@ def test_silence_in_silence_out(plugin_path):
 
 
 def test_silence_with_gain_stays_silent(plugin_path):
-    """Applying gain to silence should still produce silence."""
+    """Stream gain on silence still produces silence on the host output."""
     plugin = load_plugin(plugin_path)
     plugin.gain_db = 12.0  # +12dB
 

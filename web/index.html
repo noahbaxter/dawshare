@@ -14,11 +14,36 @@
             <span id="version-num"></span>
         </div>
 
+        <div class="stream">
+            <button id="go-live">Go Live</button>
+
+            <div class="share" id="share" hidden>
+                <input id="share-url" readonly>
+                <button id="copy" title="Copy link">Copy</button>
+            </div>
+
+            <div class="status" id="status"><span class="dot" id="dot"></span><span id="status-text">Offline</span></div>
+        </div>
+
         <div class="control-group">
-            <label for="gain-slider">Gain</label>
+            <label for="gain-slider">Stream gain</label>
             <input type="range" id="gain-slider" min="0" max="1" step="0.001" value="0.5">
             <span class="value-display" id="gain-value">0.0 dB</span>
         </div>
+
+        <details class="settings">
+            <summary>Settings</summary>
+            <label for="control-plane">Server</label>
+            <input id="control-plane" placeholder="https://dawshare.example.com" spellcheck="false">
+            <label for="bitrate">Quality</label>
+            <select id="bitrate">
+                <option value="96000">96 kbps</option>
+                <option value="128000">128 kbps</option>
+                <option value="160000" selected>160 kbps</option>
+                <option value="256000">256 kbps</option>
+            </select>
+            <div class="diag" id="diag"></div>
+        </details>
     </div>
 
     <!-- Update prompt overlay -->

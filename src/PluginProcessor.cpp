@@ -144,10 +144,13 @@ void DawShareProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     // Latency-introducing DSP should report here so the host has it from the
     // first block, then use setLatencySamplesDeferred() for runtime changes.
     setLatencySamples(0);
+
+    publisher.prepare(sampleRate, preparedBlockSize);
 }
 
 void DawShareProcessor::releaseResources()
 {
+    publisher.releaseResources();
 }
 
 #ifndef JucePlugin_PreferredChannelConfigurations
@@ -189,32 +192,19 @@ void DawShareProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     // chunks of <= preparedBlockSize, e.g.:
     //   for (int offset = 0; offset < numSamples; offset += preparedBlockSize)
     //       processChunk(offset, std::min(preparedBlockSize, numSamples - offset));
-    // The per-sample gain below is size-independent, so no chunking is needed.
+    // The tap below is size-independent, so no chunking is needed.
 
-    // Process audio with smoothed parameters
+    // DawShare is a tap, not an effect. The host's audio passes through
+    // untouched: anything else would mean the plugin colours the mix it is
+    // supposed to be reporting on. "gain" trims the outgoing stream only.
     auto& gainSmoother = updateSmoother("gain");
-    for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
-    {
-        float gain = juce::Decibels::decibelsToGain(gainSmoother.getNextValue());
+    const float streamGain = juce::Decibels::decibelsToGain(gainSmoother.getTargetValue());
+    gainSmoother.skip(buffer.getNumSamples());
 
-        for (int channel = 0; channel < totalNumInputChannels; ++channel)
-        {
-            auto* channelData = buffer.getWritePointer(channel);
-            channelData[sample] *= gain;
-        }
-    }
-
-    // Sanitize output: replace NaN/Inf with 0.0f
-    for (int channel = 0; channel < totalNumOutputChannels; ++channel)
-    {
-        auto* channelData = buffer.getWritePointer(channel);
-        for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
-        {
-            if (!std::isfinite(channelData[sample]))
-                channelData[sample] = 0.0f;
-        }
-    }
-
+    publisher.pushAudio(buffer.getArrayOfReadPointers(),
+                        totalNumInputChannels,
+                        buffer.getNumSamples(),
+                        streamGain);
     blockProbe.endBlock(buffer, currentSampleRate);
 }
 

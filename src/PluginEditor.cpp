@@ -188,6 +188,38 @@ DawShareEditor::DawShareEditor(DawShareProcessor& p)
                       juce::URL(args[0].toString()).launchInDefaultBrowser();
                   complete({});
               })
+              .withNativeFunction("getControlPlane", [this](const auto&, auto complete) {
+                  // Rides along in the APVTS ValueTree, so it saves with the
+                  // session without touching getStateInformation.
+                  complete (audioProcessor.getAPVTS().state
+                                .getProperty ("controlPlaneUrl", juce::String()).toString());
+              })
+              .withNativeFunction("setControlPlane", [this](const auto& args, auto complete) {
+                  if (args.size() > 0)
+                      audioProcessor.getAPVTS().state
+                          .setProperty ("controlPlaneUrl", args[0].toString(), nullptr);
+                  complete({});
+              })
+              .withNativeFunction("goLive", [this](const auto& args, auto complete) {
+                  const auto url = args.size() > 0 ? args[0].toString() : juce::String();
+                  const auto bitrate = args.size() > 1 ? (int) args[1] : 160000;
+                  audioProcessor.getPublisher().goLive(url, bitrate);
+                  complete({});
+              })
+              .withNativeFunction("stopStream", [this](const auto&, auto complete) {
+                  audioProcessor.getPublisher().stop();
+                  complete({});
+              })
+              .withNativeFunction("streamStatus", [this](const auto&, auto complete) {
+                  auto& pub = audioProcessor.getPublisher();
+                  auto* obj = new juce::DynamicObject();
+                  obj->setProperty("state",    dawshare::WhipPublisher::describe(pub.getState()));
+                  obj->setProperty("shareUrl", pub.getShareUrl());
+                  obj->setProperty("error",    pub.getLastError());
+                  obj->setProperty("dropped",  pub.getDroppedBlockCount());
+                  obj->setProperty("listeners", pub.getListenerCount());
+                  complete (juce::var (obj));
+              })
               .withNativeFunction("uiReady", [this](const auto&, auto complete) {
                   // The web UI mounted successfully; cancel the fallback and stop watching.
                   uiReady = true;

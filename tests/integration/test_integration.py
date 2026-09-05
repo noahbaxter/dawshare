@@ -1,4 +1,5 @@
 import pytest
+import numpy as np
 from pathlib import Path
 from pedalboard import load_plugin
 from utils import load_audio, generate_sine, rms, samples_equal
@@ -8,40 +9,36 @@ from utils import load_audio, generate_sine, rms, samples_equal
 # Correctness Tests - Verify the actual DSP math is correct
 # =============================================================================
 
-def test_gain_minus_6db_halves_amplitude(plugin_path):
-    """-6dB should reduce amplitude by ~50% (0.501x)."""
+# DawShare is a tap, not an effect. The host's audio must come out exactly as it
+# went in, at every gain setting: "gain" trims the outgoing stream only. A plugin
+# that coloured the mix it is reporting on would be worse than useless on a
+# master bus.
+
+@pytest.mark.parametrize("gain_db", [-60.0, -6.0, 0.0, 6.0, 12.0])
+def test_output_is_identical_to_input(plugin_path, gain_db):
+    """Host audio passes through untouched at any stream gain."""
     plugin = load_plugin(plugin_path)
-    plugin.gain_db = -6.0
+    plugin.gain_db = gain_db
 
     input_audio = generate_sine()
-    output = plugin.process(input_audio, 44100)
+    output = plugin.process(input_audio.copy(), 44100)
 
-    ratio = rms(output) / rms(input_audio)
-    assert 0.48 < ratio < 0.52, f"Expected ~0.5x amplitude, got {ratio:.3f}x"
+    np.testing.assert_allclose(
+        output, input_audio, rtol=0, atol=1e-7,
+        err_msg=f"Plugin altered host audio at gain_db={gain_db}"
+    )
 
 
-def test_gain_plus_6db_doubles_amplitude(plugin_path):
-    """+6dB should increase amplitude by ~2x (1.995x)."""
-    plugin = load_plugin(plugin_path)
-    plugin.gain_db = 6.0
-
+def test_stream_gain_does_not_change_host_level(plugin_path):
+    """Sweeping stream gain leaves the host output level flat."""
     input_audio = generate_sine()
-    output = plugin.process(input_audio, 44100)
+    reference = rms(input_audio)
 
-    ratio = rms(output) / rms(input_audio)
-    assert 1.95 < ratio < 2.05, f"Expected ~2.0x amplitude, got {ratio:.3f}x"
-
-
-def test_gain_unity_preserves_amplitude(plugin_path):
-    """0dB should preserve amplitude (1.0x)."""
-    plugin = load_plugin(plugin_path)
-    plugin.gain_db = 0.0
-
-    input_audio = generate_sine()
-    output = plugin.process(input_audio, 44100)
-
-    ratio = rms(output) / rms(input_audio)
-    assert 0.99 < ratio < 1.01, f"Expected ~1.0x amplitude, got {ratio:.3f}x"
+    for gain_db in (-60.0, 0.0, 12.0):
+        plugin = load_plugin(plugin_path)
+        plugin.gain_db = gain_db
+        ratio = rms(plugin.process(input_audio.copy(), 44100)) / reference
+        assert 0.99 < ratio < 1.01, f"gain_db={gain_db} changed host level to {ratio:.3f}x"
 
 
 # =============================================================================
@@ -50,10 +47,10 @@ def test_gain_unity_preserves_amplitude(plugin_path):
 # =============================================================================
 
 # Test configurations matching generate_references.py
+# One setting only: stream gain does not affect host output, so varying it here
+# would just write three identical reference files.
 GAIN_SETTINGS = [
     (0.0, "unity"),
-    (-6.0, "minus_6db"),
-    (6.0, "plus_6db"),
 ]
 
 
