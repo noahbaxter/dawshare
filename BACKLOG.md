@@ -12,7 +12,8 @@
 ## Known gaps
 
 - **Sessions never explicitly end.** They expire on the Worker's 8h KV TTL.
-  Stopping the stream should release the session.
+  Stopping the stream should release the session. The local dev server persists
+  them to `.dev-sessions.json` and never prunes.
 - **`PUBLISH_KEY` ships inside the plugin binary.** Fine for personal use, wrong
   if this is ever distributed. Would need per-user tokens from the control plane.
 - **WHIP sessions are never explicitly deleted.** The `Location` header from the

@@ -29,8 +29,30 @@ SFU_API = "http://localhost:9997"       # mediamtx control API
 
 LISTENER = Path(__file__).resolve().parent.parent / "listener" / "index.html"
 
+# Sessions outlive the process on purpose. Holding them in memory meant every
+# restart silently invalidated links already handed out, and the listener page
+# reported that as "this stream has ended", which points at the stream rather
+# than at the server that forgot it.
+STORE = Path(__file__).resolve().parent.parent / ".dev-sessions.json"
+
+
+def load_sessions() -> dict:
+    try:
+        return json.loads(STORE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_sessions() -> None:
+    try:
+        STORE.write_text(json.dumps(sessions, indent=2))
+    except OSError:
+        # Losing persistence is not worth failing a broadcast over.
+        pass
+
+
 # session id -> {"stream": str, "password": str}
-sessions: dict[str, dict] = {}
+sessions: dict[str, dict] = load_sessions()
 
 
 def count_readers(stream: str) -> int:
@@ -80,6 +102,7 @@ class Handler(BaseHTTPRequestHandler):
             "stream": stream,
             "password": str(body.get("password") or ""),
         }
+        save_sessions()
 
         print(f"  session {session_id} -> publish at {SFU_BASE}/{stream}/whip")
         print(f"  listen: {self.server.public_base}/s/{session_id}")
@@ -150,6 +173,9 @@ if __name__ == "__main__":
         )
 
     server.public_base = f"http://localhost:{args.port}"
+    if sessions:
+        print(f"recovered {len(sessions)} session(s) from {STORE.name}")
+
     print(f"dev control plane on {server.public_base}")
     print(f"expecting mediamtx WebRTC on {SFU_BASE}")
     print(f"set the plugin's Server field to {server.public_base}")

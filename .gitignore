@@ -115,3 +115,4 @@ docs/
 # mediamtx generates these on first run if MoQ is left enabled
 auto.crt
 auto.key
+.dev-sessions.json
