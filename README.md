@@ -1,4 +1,4 @@
-# Audio Plugin
+# DawShare
 
 A JUCE audio plugin.
 

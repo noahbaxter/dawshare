@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.22)
 
 # Read version from VERSION file
-file(READ "${CMAKE_SOURCE_DIR}/VERSION" AUDIOPLUGIN_VERSION)
-string(STRIP "${AUDIOPLUGIN_VERSION}" AUDIOPLUGIN_VERSION)
+file(READ "${CMAKE_SOURCE_DIR}/VERSION" DAWSHARE_VERSION)
+string(STRIP "${DAWSHARE_VERSION}" DAWSHARE_VERSION)
 
-project(AudioPlugin VERSION ${AUDIOPLUGIN_VERSION} LANGUAGES C CXX)
+project(DawShare VERSION ${DAWSHARE_VERSION} LANGUAGES C CXX)
 
 # Build channel: DEV or RELEASE (passed via -DBUILD_CHANNEL=...)
 if(NOT DEFINED BUILD_CHANNEL)
@@ -26,9 +26,9 @@ if(NOT DEFINED VERSION_STRING)
         if(_short_sha STREQUAL "")
             set(_short_sha "local")
         endif()
-        set(VERSION_STRING "${AUDIOPLUGIN_VERSION}-dev.${_timestamp}.${_short_sha}")
+        set(VERSION_STRING "${DAWSHARE_VERSION}-dev.${_timestamp}.${_short_sha}")
     else()
-        set(VERSION_STRING "${AUDIOPLUGIN_VERSION}")
+        set(VERSION_STRING "${DAWSHARE_VERSION}")
     endif()
 endif()
 
@@ -67,22 +67,22 @@ if(MSVC)
 endif()
 
 # AAX support, only when the (NDA'd, not committed) SDK is present locally
-set(AUDIOPLUGIN_FORMATS VST3 AU LV2 Standalone)
+set(DAWSHARE_FORMATS VST3 AU LV2 Standalone)
 set(AAX_SDK_PATH "${CMAKE_SOURCE_DIR}/third_party/AAX_SDK")
 if((APPLE OR WIN32) AND EXISTS "${AAX_SDK_PATH}/Interfaces/ACF")
     juce_set_aax_sdk_path("${AAX_SDK_PATH}")
-    list(APPEND AUDIOPLUGIN_FORMATS AAX)
+    list(APPEND DAWSHARE_FORMATS AAX)
 endif()
 
-juce_add_plugin(AudioPlugin
+juce_add_plugin(DawShare
     VERSION ${PROJECT_VERSION}
-    COMPANY_NAME ""
-    BUNDLE_ID "com.example.audioplugin"
-    PLUGIN_MANUFACTURER_CODE Manu
-    PLUGIN_CODE AuPl
-    FORMATS ${AUDIOPLUGIN_FORMATS}
-    PRODUCT_NAME "Audio Plugin"
-    PLUGIN_DESC "An audio plugin"
+    COMPANY_NAME "Dichotic Studios"
+    BUNDLE_ID "com.dichoticstudios.dawshare"
+    PLUGIN_MANUFACTURER_CODE Dcht
+    PLUGIN_CODE DawS
+    FORMATS ${DAWSHARE_FORMATS}
+    PRODUCT_NAME "DawShare"
+    PLUGIN_DESC "Stream your DAW master bus to a browser link"
 
     # WebView requirements
     NEEDS_WEB_BROWSER TRUE
@@ -101,26 +101,26 @@ juce_add_plugin(AudioPlugin
     # Modulation, Harmonic, NoiseReduction, Dither, SoundField, Effect, etc.)
     AAX_CATEGORY "AAX_ePlugInCategory_Effect"
 
-    LV2URI https://example.com/plugins/audioplugin
+    LV2URI https://dichoticstudios/plugins/dawshare
 )
 
 # CLAP plugin wrapper
 clap_juce_extensions_plugin(
-    TARGET AudioPlugin
-    CLAP_ID "com.example.audioplugin"
+    TARGET DawShare
+    CLAP_ID "com.dichoticstudios.dawshare"
     CLAP_FEATURES audio-effect utility
 )
 
-juce_generate_juce_header(AudioPlugin)
+juce_generate_juce_header(DawShare)
 
-target_sources(AudioPlugin
+target_sources(DawShare
     PRIVATE
         src/PluginProcessor.cpp
         src/PluginEditor.cpp
 )
 
 # Binary data for web files
-juce_add_binary_data(AudioPluginData
+juce_add_binary_data(DawShareData
     NAMESPACE BinaryData
     SOURCES
         web/index.html
@@ -132,7 +132,7 @@ juce_add_binary_data(AudioPluginData
         web/lib/update-checker.js
 )
 
-target_compile_definitions(AudioPlugin
+target_compile_definitions(DawShare
     PUBLIC
         JUCE_STRICT_REFCOUNTEDPOINTER=1
         JUCE_VST3_CAN_REPLACE_VST2=0
@@ -141,13 +141,13 @@ target_compile_definitions(AudioPlugin
         JUCE_USE_CURL=0
     PRIVATE
         DONT_SET_USING_JUCE_NAMESPACE=1
-        AUDIOPLUGIN_BUILD_CHANNEL="${BUILD_CHANNEL}"
-        AUDIOPLUGIN_VERSION_STRING="${VERSION_STRING}"
+        DAWSHARE_BUILD_CHANNEL="${BUILD_CHANNEL}"
+        DAWSHARE_VERSION_STRING="${VERSION_STRING}"
 )
 
-target_link_libraries(AudioPlugin
+target_link_libraries(DawShare
     PRIVATE
-        AudioPluginData
+        DawShareData
         juce::juce_audio_basics
         juce::juce_audio_devices
         juce::juce_audio_formats

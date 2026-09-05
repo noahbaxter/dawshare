@@ -11,16 +11,16 @@ FIXTURES_DIR = TESTS_DIR / "fixtures"
 
 def get_platform_plugin_path():
     """Get the default plugin path for the current platform."""
-    env_path = os.environ.get("AUDIOPLUGIN_VST3_PATH")
+    env_path = os.environ.get("DAWSHARE_VST3_PATH")
     if env_path:
         return Path(env_path)
 
     if sys.platform == "darwin":
-        return Path.home() / "Library/Audio/Plug-Ins/VST3/AudioPlugin.vst3"
+        return Path.home() / "Library/Audio/Plug-Ins/VST3/DawShare.vst3"
     elif sys.platform == "win32":
-        return Path(os.environ.get("PROGRAMFILES", "C:/Program Files")) / "Common Files/VST3/AudioPlugin.vst3"
+        return Path(os.environ.get("PROGRAMFILES", "C:/Program Files")) / "Common Files/VST3/DawShare.vst3"
     else:  # Linux
-        return Path.home() / ".vst3/AudioPlugin.vst3"
+        return Path.home() / ".vst3/DawShare.vst3"
 
 
 def _skip_pedalboard_on_windows():

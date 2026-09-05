@@ -6,7 +6,7 @@
 // Update manifest published by the release hub (noahbaxter/_plugins) on each
 // release: { "version": "x.y.z", "url": "https://..." }
 static const char* const kUpdateManifestUrl =
-    "https://dichoticstudios.com/updates/audioplugin.json";
+    "https://dichoticstudios.com/updates/dawshare.json";
 
 namespace
 {
@@ -164,12 +164,12 @@ private:
 };
 } // namespace
 
-juce::AudioProcessorEditor* AudioPluginProcessor::createEditor()
+juce::AudioProcessorEditor* DawShareProcessor::createEditor()
 {
-    return new AudioPluginEditor(*this);
+    return new DawShareEditor(*this);
 }
 
-AudioPluginEditor::AudioPluginEditor(AudioPluginProcessor& p)
+DawShareEditor::DawShareEditor(DawShareProcessor& p)
     : AudioProcessorEditor(&p),
       audioProcessor(p),
       gainRelay{"gain"},
@@ -227,7 +227,7 @@ AudioPluginEditor::AudioPluginEditor(AudioPluginProcessor& p)
     setSize(500, 400);
 
     // Delay navigation for WebView2 async initialization on Windows
-    juce::MessageManager::callAsync([safeThis = juce::Component::SafePointer<AudioPluginEditor>(this)]() {
+    juce::MessageManager::callAsync([safeThis = juce::Component::SafePointer<DawShareEditor>(this)]() {
         if (safeThis != nullptr)
             safeThis->webView.goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
     });
@@ -246,24 +246,24 @@ AudioPluginEditor::AudioPluginEditor(AudioPluginProcessor& p)
     startTimer(5000);
 }
 
-AudioPluginEditor::~AudioPluginEditor()
+DawShareEditor::~DawShareEditor()
 {
     stopTimer();
 }
 
-void AudioPluginEditor::paint(juce::Graphics& g)
+void DawShareEditor::paint(juce::Graphics& g)
 {
     g.fillAll(juce::Colour(0xff1e1e1e));
 }
 
-void AudioPluginEditor::resized()
+void DawShareEditor::resized()
 {
     webView.setBounds(getLocalBounds());
     if (fallbackView)
         fallbackView->setBounds(getLocalBounds());
 }
 
-void AudioPluginEditor::timerCallback()
+void DawShareEditor::timerCallback()
 {
     stopTimer();
     if (!uiReady && fallbackView != nullptr)
@@ -276,7 +276,7 @@ void AudioPluginEditor::timerCallback()
     }
 }
 
-void AudioPluginEditor::pushVersion()
+void DawShareEditor::pushVersion()
 {
     juce::String js = "(() => { "
                       "const el = document.getElementById('version-num'); "
@@ -284,12 +284,12 @@ void AudioPluginEditor::pushVersion()
     webView.evaluateJavascript(js, nullptr);
 }
 
-void AudioPluginEditor::checkForUpdate()
+void DawShareEditor::checkForUpdate()
 {
     if (updateCheckDone) return;
     updateCheckDone = true;
 
-    auto safeThis = juce::Component::SafePointer<AudioPluginEditor>(this);
+    auto safeThis = juce::Component::SafePointer<DawShareEditor>(this);
 
     std::thread([safeThis]() {
         juce::URL url(kUpdateManifestUrl);
@@ -334,7 +334,7 @@ void AudioPluginEditor::checkForUpdate()
     }).detach();
 }
 
-std::optional<juce::WebBrowserComponent::Resource> AudioPluginEditor::getResource(const juce::String& url)
+std::optional<juce::WebBrowserComponent::Resource> DawShareEditor::getResource(const juce::String& url)
 {
     juce::String urlToRetrieve;
 

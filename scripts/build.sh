@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build script for AudioPlugin: one entry point for all local dev workflows.
+# Build script for DawShare: one entry point for all local dev workflows.
 #
 # Usage:
 #   ./scripts/build.sh                 # Release build + install (default)
@@ -448,7 +448,7 @@ case "$MODE" in
         cat > "$TEMP_DIR/Install.command" << 'INSTALL_SCRIPT'
 #!/bin/bash
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
-PLUGIN_NAME="AudioPlugin"
+PLUGIN_NAME="DawShare"
 echo "Installing $PLUGIN_NAME..."
 mkdir -p "$HOME/Library/Audio/Plug-Ins/VST3"
 mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"

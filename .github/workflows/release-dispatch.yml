@@ -26,7 +26,7 @@ jobs:
       - name: Fire the hub release workflow
         env:
           GH_TOKEN: ${{ secrets.HUB_DISPATCH_TOKEN }}
-          PLUGIN: genericaudioplugin
+          PLUGIN: dawshare
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then

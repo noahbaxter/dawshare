@@ -4,13 +4,13 @@
 #include <unordered_map>
 #include "util/ProcessBlockProbe.h"
 
-class AudioPluginProcessor : public juce::AudioProcessor,
+class DawShareProcessor : public juce::AudioProcessor,
                              private juce::AsyncUpdater,
                              private juce::Timer
 {
 public:
-    AudioPluginProcessor();
-    ~AudioPluginProcessor() override;
+    DawShareProcessor();
+    ~DawShareProcessor() override;
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
@@ -74,5 +74,5 @@ private:
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AudioPluginProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DawShareProcessor)
 };

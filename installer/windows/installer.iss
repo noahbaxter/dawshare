@@ -1,4 +1,4 @@
-; AudioPlugin Inno Setup Installer
+; DawShare Inno Setup Installer
 ; Uses Windows Restart Manager to handle locked files (no reboot needed)
 ;
 ; Usage: iscc /DVERSION=1.0.0 installer.iss
@@ -9,11 +9,11 @@
 #endif
 
 #ifndef SOURCE_DIR
-  #define SOURCE_DIR "..\..\build\AudioPlugin_artefacts\Release"
+  #define SOURCE_DIR "..\..\build\DawShare_artefacts\Release"
 #endif
 
 ; Update these for your plugin:
-#define PLUGIN_NAME "AudioPlugin"
+#define PLUGIN_NAME "DawShare"
 #define PUBLISHER "Your Company"
 
 [Setup]
@@ -47,7 +47,7 @@ Type: filesandordirs; Name: "{app}\{#PLUGIN_NAME}.vst3"
 
 [Files]
 ; Install just the VST3 DLL (single file, not bundle)
-Source: "{#SOURCE_DIR}\VST3\Audio Plugin.vst3\Contents\x86_64-win\Audio Plugin.vst3"; DestDir: "{app}"; DestName: "{#PLUGIN_NAME}.vst3"
+Source: "{#SOURCE_DIR}\VST3\DawShare.vst3\Contents\x86_64-win\DawShare.vst3"; DestDir: "{app}"; DestName: "{#PLUGIN_NAME}.vst3"
 
 [Messages]
 SetupWindowTitle={#PLUGIN_NAME} {#VERSION}

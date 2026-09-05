@@ -1,5 +1,5 @@
 #!/bin/bash
-# Test runner for AudioPlugin
+# Test runner for DawShare
 #
 # Usage:
 #   ./scripts/test.sh              # Run all tests (unit + integration + compliance)
@@ -61,7 +61,7 @@ for arg in "$@"; do
     esac
 done
 
-echo -e "${YELLOW}=== AudioPlugin Test Runner ===${NC}"
+echo -e "${YELLOW}=== DawShare Test Runner ===${NC}"
 echo "Test type: $TEST_TYPE"
 
 # Ensure venv is set up
@@ -69,7 +69,7 @@ ensure_venv
 
 # Installed plugin location. Unit tests build from source and don't need it;
 # integration/compliance/validate skip gracefully when it's missing.
-PLUGIN_PATH="$HOME/Library/Audio/Plug-Ins/VST3/AudioPlugin.vst3"
+PLUGIN_PATH="$HOME/Library/Audio/Plug-Ins/VST3/DawShare.vst3"
 
 plugin_installed() {
     if [ ! -d "$PLUGIN_PATH" ]; then
