@@ -211,7 +211,13 @@ void WhipPublisher::run()
             // the link already handed to listeners keeps working across a drop.
             const int backoffMs = juce::jmin (30000, 1000 << juce::jmin (attempt, 5));
             ++attempt;
-            wait (backoffMs);
+
+            // Consume any stale signal first, otherwise this returns at once.
+            wait (0);
+
+            if (! threadShouldExit())
+                wait (backoffMs);
+
             continue;
         }
 
@@ -320,8 +326,12 @@ bool WhipPublisher::connect()
                 || s == rtc::PeerConnection::State::Failed
                 || s == rtc::PeerConnection::State::Closed)
             {
+                // Deliberately no notify() here. A failing connection closes
+                // itself, and waking the thread would cancel the backoff sleep
+                // that this very failure just scheduled, turning 1/2/4s retries
+                // into a flat-out spin. pump() polls this flag every few ms, so
+                // nothing is lost by letting the sleep run.
                 connectionLost.store (true, std::memory_order_release);
-                notify();
             }
         });
 
