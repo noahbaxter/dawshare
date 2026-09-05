@@ -74,11 +74,14 @@ async function countListeners(id, env) {
 
   const { stream } = JSON.parse(raw);
 
+  // /paths/list rather than /paths/get/<name>: the latter 404s before anything
+  // is published, and mediamtx logs each one at ERR once a second.
   try {
-    const res = await fetch(`${env.SFU_API}/v3/paths/get/${stream}`);
+    const res = await fetch(`${env.SFU_API}/v3/paths/list`);
     if (!res.ok) return json({ count: 0 });
     const body = await res.json();
-    return json({ count: (body.readers || []).length });
+    const path = (body.items || []).find(item => item.name === stream);
+    return json({ count: path ? (path.readers || []).length : 0 });
   } catch {
     return json({ count: 0 });
   }

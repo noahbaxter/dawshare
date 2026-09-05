@@ -1,22 +1,31 @@
 #!/usr/bin/env python3
-"""Local stand-in for the Cloudflare Worker, for testing without deploying.
+"""The whole local test stack: SFU, control plane and listener page.
 
-Serves the listener page and hands out sessions pointing at a local mediamtx.
-Browsers allow WebRTC over plain http on localhost only, so this is a
-same-machine harness: testing from a phone needs real TLS.
+Starts mediamtx for you, stands in for the Cloudflare Worker, and serves the
+listener page. Browsers allow WebRTC over plain http on localhost only, so this
+is a same-machine harness: testing from a phone needs real TLS.
 
     brew install mediamtx
-    mediamtx &
     ./scripts/dev-server.py
 
-Then set the plugin's Server field to http://localhost:8080
+Then set the plugin's Server field to the URL it prints.
+
+An already-running mediamtx is reused rather than fought with. Pass --no-sfu to
+manage it yourself.
 """
 
 import argparse
+import atexit
 import json
 import re
 import secrets
+import shutil
+import signal
+import socket
+import subprocess
 import sys
+import threading
+import time
 import urllib.error
 import urllib.request
 from hmac import compare_digest
@@ -26,6 +35,7 @@ from pathlib import Path
 
 SFU_BASE = "http://localhost:8889"      # mediamtx WebRTC endpoint
 SFU_API = "http://localhost:9997"       # mediamtx control API
+SFU_CONFIG = Path(__file__).resolve().parent.parent / "mediamtx.yml"
 
 LISTENER = Path(__file__).resolve().parent.parent / "listener" / "index.html"
 
@@ -55,6 +65,80 @@ def save_sessions() -> None:
 sessions: dict[str, dict] = load_sessions()
 
 
+def port_open(port: int) -> bool:
+    with socket.socket() as probe:
+        probe.settimeout(0.3)
+        return probe.connect_ex(("127.0.0.1", port)) == 0
+
+
+def api_ready() -> bool:
+    try:
+        with urllib.request.urlopen(f"{SFU_API}/v3/paths/list", timeout=0.5):
+            return True
+    except (urllib.error.URLError, OSError):
+        return False
+
+
+def pump_output(stream) -> None:
+    for line in stream:
+        line = line.rstrip()
+        # mediamtx logs one line per WebRTC session, which is exactly the noise
+        # you want when something is failing and nothing but noise when it works.
+        if line:
+            print(f"  [sfu] {line}")
+
+
+def start_sfu() -> subprocess.Popen | None:
+    """Launch mediamtx, or adopt one that is already listening."""
+    if port_open(8889):
+        print("mediamtx already running on :8889, reusing it")
+        if not api_ready():
+            print("  WARNING: its control API is not reachable on :9997.")
+            print("  Listener counts will read 0. Restart it with mediamtx.yml.")
+        return None
+
+    if shutil.which("mediamtx") is None:
+        sys.exit("mediamtx not found on PATH. Install it with: brew install mediamtx")
+
+    if not SFU_CONFIG.exists():
+        sys.exit(f"missing SFU config: {SFU_CONFIG}")
+
+    print(f"starting mediamtx with {SFU_CONFIG.name}")
+    proc = subprocess.Popen(
+        ["mediamtx", str(SFU_CONFIG)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+
+    threading.Thread(target=pump_output, args=(proc.stdout,), daemon=True).start()
+
+    # Wait for the API rather than a fixed sleep, so a config error surfaces as
+    # a clear failure here instead of a confusing 400 later.
+    for _ in range(60):
+        if proc.poll() is not None:
+            sys.exit(f"mediamtx exited immediately (code {proc.returncode})")
+        if api_ready():
+            print("mediamtx ready")
+            return proc
+        time.sleep(0.25)
+
+    proc.terminate()
+    sys.exit("mediamtx did not come up within 15s")
+
+
+def stop_sfu(proc: subprocess.Popen | None) -> None:
+    if proc is None or proc.poll() is not None:
+        return
+    print("\nstopping mediamtx")
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
 def count_readers(stream: str) -> int:
     """Ask mediamtx how many clients are actually pulling this path.
 
@@ -62,9 +146,15 @@ def count_readers(stream: str) -> int:
     listener tally is a nicety, and it must never take down the control plane
     that the stream itself depends on.
     """
+    # Deliberately /paths/list rather than /paths/get/<name>. Before a stream is
+    # published the latter 404s, and mediamtx logs every one of those at ERR,
+    # once a second, burying the events you actually need while debugging.
     try:
-        with urllib.request.urlopen(f"{SFU_API}/v3/paths/get/{stream}", timeout=1) as response:
-            return len(json.load(response).get("readers", []))
+        with urllib.request.urlopen(f"{SFU_API}/v3/paths/list", timeout=1) as response:
+            for item in json.load(response).get("items", []):
+                if item.get("name") == stream:
+                    return len(item.get("readers", []))
+        return 0
     except (urllib.error.URLError, OSError, ValueError, KeyError):
         return 0
 
@@ -153,8 +243,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    # Interleaved with mediamtx's own output, so block buffering would reorder
+    # the two streams and hide startup status whenever this is piped to a log.
+    sys.stdout.reconfigure(line_buffering=True)
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--no-sfu", action="store_true",
+                        help="do not start or adopt mediamtx")
     args = parser.parse_args()
 
     if not LISTENER.exists():
@@ -172,11 +268,26 @@ if __name__ == "__main__":
             f"and use that URL in the plugin."
         )
 
-    server.public_base = f"http://localhost:{args.port}"
+    sfu = None if args.no_sfu else start_sfu()
+    # Registered before serve_forever so an unhandled error still reaps the child.
+    atexit.register(stop_sfu, sfu)
+
+    def shutdown(*_):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, shutdown)
+
     if sessions:
         print(f"recovered {len(sessions)} session(s) from {STORE.name}")
 
-    print(f"dev control plane on {server.public_base}")
-    print(f"expecting mediamtx WebRTC on {SFU_BASE}")
-    print(f"set the plugin's Server field to {server.public_base}")
-    server.serve_forever()
+    server.public_base = f"http://localhost:{args.port}"
+    print()
+    print(f"  set the plugin's Server field to  {server.public_base}")
+    print()
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop_sfu(sfu)

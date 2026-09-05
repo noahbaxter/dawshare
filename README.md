@@ -44,13 +44,12 @@ waits for a deploy.
 ```bash
 brew install mediamtx
 cd /path/to/dawshare
-mediamtx mediamtx.yml &    # WHIP/WHEP on :8889, control API on :9997
-./scripts/dev-server.py    # control plane + listener page on :8080
-                           # (--port 8099 if 8080 is taken)
+./scripts/dev-server.py    # starts mediamtx too; --port 8099 if 8080 is taken
 ```
 
-Pass `mediamtx.yml`. Bare `mediamtx` leaves its control API off, and the
-listener count then reads 0 forever instead of failing visibly.
+That one command runs the whole stack: mediamtx, the control plane, and the
+listener page. An already-running mediamtx is adopted rather than fought with;
+`--no-sfu` leaves it alone entirely. Stopping the script stops what it started.
 
 Then load DawShare on your master bus, open Settings, set **Server** to
 `http://localhost:8080`, and hit Go Live. Copy the link into a browser tab.
