@@ -15,6 +15,9 @@
   Stopping the stream should release the session.
 - **`PUBLISH_KEY` ships inside the plugin binary.** Fine for personal use, wrong
   if this is ever distributed. Would need per-user tokens from the control plane.
+- **WHIP sessions are never explicitly deleted.** The `Location` header from the
+  WHIP response is ignored, so stopping a stream leaves the resource for the SFU
+  to time out rather than releasing it.
 - **Nothing has been run against a real SFU.** mediamtx is not installed here, so
   the listener count falls back to 0 and the audio path is unexercised.
 - **Resampler is untested.** `OpusStreamEncoder` carries residue between calls so
