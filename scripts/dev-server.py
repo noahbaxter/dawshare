@@ -12,15 +12,15 @@ same-machine harness: testing from a phone needs real TLS.
 Then set the plugin's Server field to http://localhost:8080
 """
 
+import argparse
 import json
 import re
 import secrets
+import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-PORT = 8080
 SFU_BASE = "http://localhost:8889"      # mediamtx WebRTC endpoint
-PUBLIC_BASE = f"http://localhost:{PORT}"
 
 LISTENER = Path(__file__).resolve().parent.parent / "listener" / "index.html"
 
@@ -56,12 +56,12 @@ class Handler(BaseHTTPRequestHandler):
         sessions[session_id] = stream
 
         print(f"  session {session_id} -> publish at {SFU_BASE}/{stream}/whip")
-        print(f"  listen: {PUBLIC_BASE}/s/{session_id}")
+        print(f"  listen: {self.server.public_base}/s/{session_id}")
 
         self._json({
             "whip_url": f"{SFU_BASE}/{stream}/whip",
             "token": "",
-            "share_url": f"{PUBLIC_BASE}/s/{session_id}",
+            "share_url": f"{self.server.public_base}/s/{session_id}",
         })
 
     def do_GET(self):
@@ -87,10 +87,27 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8080)
+    args = parser.parse_args()
+
     if not LISTENER.exists():
         raise SystemExit(f"listener page missing: {LISTENER}")
 
-    print(f"dev control plane on {PUBLIC_BASE}")
+    try:
+        server = HTTPServer(("127.0.0.1", args.port), Handler)
+    except OSError as err:
+        # Binding failure used to be near invisible: the port's existing owner
+        # answered every request with its own 404s, which reads like a broken
+        # control plane rather than a busy port.
+        sys.exit(
+            f"cannot bind port {args.port}: {err}\n"
+            f"something else is already listening. Free it, or pass --port 8081 "
+            f"and use that URL in the plugin."
+        )
+
+    server.public_base = f"http://localhost:{args.port}"
+    print(f"dev control plane on {server.public_base}")
     print(f"expecting mediamtx WebRTC on {SFU_BASE}")
-    print("set the plugin's Server field to " + PUBLIC_BASE)
-    HTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    print(f"set the plugin's Server field to {server.public_base}")
+    server.serve_forever()

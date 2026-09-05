@@ -45,6 +45,7 @@ waits for a deploy.
 brew install mediamtx
 mediamtx &                 # WHIP/WHEP on :8889
 ./scripts/dev-server.py    # control plane + listener page on :8080
+                           # (--port 8099 if 8080 is taken)
 ```
 
 Then load DawShare on your master bus, open Settings, set **Server** to
