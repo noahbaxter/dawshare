@@ -1,0 +1,382 @@
+name: Build AudioPlugin
+
+# Cheap per-PR verification only: build all platforms, run tests, publish nothing.
+# Pushes to main and tags go to the noahbaxter/_plugins release hub instead
+# (see release-dispatch.yml), which owns signing, packaging, CDN upload, and
+# GitHub releases. PR-only here avoids double-building against the hub dry-run.
+
+on:
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+jobs:
+  # Extract plugin metadata once: every other job references these outputs
+  metadata:
+    runs-on: ubuntu-latest
+    outputs:
+      plugin_name: ${{ steps.meta.outputs.plugin_name }}
+      product_name: ${{ steps.meta.outputs.product_name }}
+      version: ${{ steps.meta.outputs.version }}
+      bundle_id: ${{ steps.meta.outputs.bundle_id }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Extract metadata from CMakeLists.txt and VERSION
+        id: meta
+        run: |
+          # CMake target name (e.g., "AudioPlugin", "JawDrop")
+          PLUGIN_NAME=$(grep -m1 'juce_add_plugin(' CMakeLists.txt | sed 's/.*juce_add_plugin(\([^ ]*\).*/\1/')
+          echo "plugin_name=$PLUGIN_NAME" >> $GITHUB_OUTPUT
+
+          # Display name used by JUCE for artifacts (e.g., "Audio Plugin", "JawDrop Sub Synth")
+          PRODUCT_NAME=$(grep 'PRODUCT_NAME' CMakeLists.txt | sed -E 's/.*PRODUCT_NAME "(.*)".*/\1/')
+          echo "product_name=$PRODUCT_NAME" >> $GITHUB_OUTPUT
+
+          # Version from VERSION file
+          VERSION=$(cat VERSION | tr -d '[:space:]')
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+          # Bundle ID
+          BUNDLE_ID=$(grep 'BUNDLE_ID' CMakeLists.txt | sed -E 's/.*BUNDLE_ID "(.*)".*/\1/')
+          echo "bundle_id=$BUNDLE_ID" >> $GITHUB_OUTPUT
+
+          echo "=== Metadata ==="
+          echo "  plugin_name:  $PLUGIN_NAME"
+          echo "  product_name: $PRODUCT_NAME"
+          echo "  version:      $VERSION"
+          echo "  bundle_id:    $BUNDLE_ID"
+
+  build-windows:
+    needs: [metadata]
+    runs-on: windows-latest
+    env:
+      PLUGIN_NAME: ${{ needs.metadata.outputs.plugin_name }}
+      PRODUCT_NAME: ${{ needs.metadata.outputs.product_name }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          lfs: true
+
+      - name: Configure CMake
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DBUILD_CHANNEL=RELEASE
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Verify VST3 bundle
+        shell: pwsh
+        run: |
+          $vst3Path = "build/${env:PLUGIN_NAME}_artefacts/Release/VST3/${env:PRODUCT_NAME}.vst3"
+          if (-not (Test-Path $vst3Path)) {
+            Write-Error "VST3 bundle not found at $vst3Path"
+            Get-ChildItem -Recurse build -Filter "*.vst3" | ForEach-Object { Write-Host $_.FullName }
+            exit 1
+          }
+          Write-Host "[OK] VST3 bundle exists at $vst3Path"
+
+      - name: Stage Windows artifacts for upload
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path staging -Force
+          Copy-Item -Recurse "build/${env:PLUGIN_NAME}_artefacts/Release/VST3/${env:PRODUCT_NAME}.vst3" staging/
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PLUGIN_NAME }}-VST3-Windows-x64
+          path: staging/${{ env.PRODUCT_NAME }}.vst3
+          retention-days: 30
+
+  build-macos:
+    needs: [metadata]
+    runs-on: macos-14
+    env:
+      PLUGIN_NAME: ${{ needs.metadata.outputs.plugin_name }}
+      PRODUCT_NAME: ${{ needs.metadata.outputs.product_name }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          lfs: true
+
+      - name: Use latest Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Configure CMake
+        run: |
+          cmake -B build -G Xcode \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 \
+            -DBUILD_CHANNEL=RELEASE
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Verify builds
+        run: |
+          echo "=== Verifying VST3 bundle ==="
+          VST3_PATH="build/${PLUGIN_NAME}_artefacts/Release/VST3/${PRODUCT_NAME}.vst3"
+          if [ ! -d "$VST3_PATH" ]; then
+            echo "[ERROR] VST3 not found at $VST3_PATH"
+            find build -name "*.vst3" -type d
+            exit 1
+          fi
+          echo "[OK] VST3 bundle exists"
+
+          BINARY="$VST3_PATH/Contents/MacOS/$PRODUCT_NAME"
+          if [ -f "$BINARY" ]; then
+            lipo -info "$BINARY"
+          fi
+
+          echo "=== Verifying AU bundle ==="
+          AU_PATH="build/${PLUGIN_NAME}_artefacts/Release/AU/${PRODUCT_NAME}.component"
+          if [ ! -d "$AU_PATH" ]; then
+            echo "[ERROR] AU not found at $AU_PATH"
+            exit 1
+          fi
+          echo "[OK] AU bundle exists"
+
+      - name: Stage macOS artifacts for upload
+        run: |
+          mkdir -p staging
+          cp -R "build/${PLUGIN_NAME}_artefacts/Release/VST3/${PRODUCT_NAME}.vst3" staging/
+          cp -R "build/${PLUGIN_NAME}_artefacts/Release/AU/${PRODUCT_NAME}.component" staging/
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PLUGIN_NAME }}-macOS
+          path: |
+            staging/${{ env.PRODUCT_NAME }}.vst3
+            staging/${{ env.PRODUCT_NAME }}.component
+          retention-days: 30
+
+  build-linux:
+    needs: [metadata]
+    runs-on: ubuntu-22.04
+    env:
+      PLUGIN_NAME: ${{ needs.metadata.outputs.plugin_name }}
+      PRODUCT_NAME: ${{ needs.metadata.outputs.product_name }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          lfs: true
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            ninja-build \
+            libasound2-dev \
+            libcurl4-openssl-dev \
+            libfreetype6-dev \
+            libgl1-mesa-dev \
+            libjack-jackd2-dev \
+            libwebkit2gtk-4.0-dev \
+            libx11-dev \
+            libxext-dev \
+            libxinerama-dev \
+            libxrandr-dev \
+            libxss-dev \
+            pkg-config
+
+      - name: Configure CMake
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_CHANNEL=RELEASE
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Verify Linux plugin bundles
+        run: |
+          ARTEFACTS="build/${PLUGIN_NAME}_artefacts/Release"
+
+          echo "=== Checking VST3 bundle ==="
+          VST3_PATH="$ARTEFACTS/VST3/${PRODUCT_NAME}.vst3"
+          if [ -d "$VST3_PATH" ]; then
+            echo "[OK] VST3 bundle exists"
+            ls -la "$VST3_PATH/Contents/x86_64-linux/" || true
+          else
+            echo "[WARN] VST3 not found"
+          fi
+
+          echo "=== Checking LV2 bundle ==="
+          LV2_PATH="$ARTEFACTS/LV2/${PRODUCT_NAME}.lv2"
+          if [ -d "$LV2_PATH" ]; then
+            echo "[OK] LV2 bundle exists"
+            ls -la "$LV2_PATH/"
+          else
+            echo "[WARN] LV2 not found"
+          fi
+
+          echo "=== Checking CLAP bundle ==="
+          CLAP_PATH="$ARTEFACTS/CLAP/${PRODUCT_NAME}.clap"
+          if [ -f "$CLAP_PATH" ]; then
+            echo "[OK] CLAP plugin exists"
+            ls -la "$CLAP_PATH"
+          else
+            echo "[WARN] CLAP not found"
+          fi
+
+          # At least VST3 must exist
+          if [ ! -d "$VST3_PATH" ]; then
+            echo "[ERROR] VST3 not found"
+            find build -name "*.vst3" -type d -o -name "*.vst3" -type f
+            exit 1
+          fi
+
+      - name: Stage Linux artifacts for upload
+        run: |
+          ARTEFACTS="build/${PLUGIN_NAME}_artefacts/Release"
+          mkdir -p staging
+          cp -R "$ARTEFACTS/VST3/${PRODUCT_NAME}.vst3" staging/ 2>/dev/null || true
+          cp -R "$ARTEFACTS/LV2/${PRODUCT_NAME}.lv2" staging/ 2>/dev/null || true
+          cp -R "$ARTEFACTS/CLAP/${PRODUCT_NAME}.clap" staging/ 2>/dev/null || true
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PLUGIN_NAME }}-Linux-x64
+          path: |
+            staging/${{ env.PRODUCT_NAME }}.vst3
+            staging/${{ env.PRODUCT_NAME }}.lv2
+            staging/${{ env.PRODUCT_NAME }}.clap
+          retention-days: 30
+
+  test-macos:
+    needs: [metadata, build-macos]
+    runs-on: macos-14
+    env:
+      PLUGIN_NAME: ${{ needs.metadata.outputs.plugin_name }}
+      PRODUCT_NAME: ${{ needs.metadata.outputs.product_name }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          lfs: true
+
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.PLUGIN_NAME }}-macOS
+          path: ./plugin/
+
+      - name: Install plugin to expected location
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/VST3
+          cp -R "./plugin/${PRODUCT_NAME}.vst3" ~/Library/Audio/Plug-Ins/VST3/${PLUGIN_NAME}.vst3
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Download pluginval
+        run: |
+          curl -L -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip pluginval.zip -d /usr/local/bin
+          chmod +x /usr/local/bin/pluginval.app/Contents/MacOS/pluginval
+          ln -sf /usr/local/bin/pluginval.app/Contents/MacOS/pluginval /usr/local/bin/pluginval
+
+      - name: Generate test fixtures
+        run: python tests/generate_references.py
+
+      - name: Build C++ unit tests
+        run: |
+          cd tests/unit
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release
+
+      - name: Run all tests
+        run: pytest tests/ -v
+
+  test-windows:
+    needs: [metadata, build-windows]
+    runs-on: windows-latest
+    env:
+      PLUGIN_NAME: ${{ needs.metadata.outputs.plugin_name }}
+      PRODUCT_NAME: ${{ needs.metadata.outputs.product_name }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          lfs: true
+
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.PLUGIN_NAME }}-VST3-Windows-x64
+          path: ./plugin/
+
+      - name: Install plugin to expected location
+        shell: pwsh
+        run: |
+          $destDir = "C:\Program Files\Common Files\VST3"
+          Write-Host "=== Downloaded artifact structure ==="
+          Get-ChildItem "./plugin" -Recurse | Select-Object FullName
+
+          if (Test-Path "./plugin/${env:PRODUCT_NAME}.vst3") {
+            Write-Host "Found ${env:PRODUCT_NAME}.vst3 folder in artifact"
+            Copy-Item -Recurse -Force "./plugin/${env:PRODUCT_NAME}.vst3" "$destDir/${env:PLUGIN_NAME}.vst3"
+          } else {
+            Write-Host "Artifact contains raw Contents - wrapping in bundle folder"
+            New-Item -ItemType Directory -Path "$destDir/${env:PLUGIN_NAME}.vst3" -Force
+            Copy-Item -Recurse -Force "./plugin/*" "$destDir/${env:PLUGIN_NAME}.vst3/"
+          }
+
+          Write-Host "=== Installed plugin structure ==="
+          Get-ChildItem "$destDir/${env:PLUGIN_NAME}.vst3" -Recurse | Select-Object FullName
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Download pluginval
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip" -OutFile pluginval.zip
+          Expand-Archive -Path pluginval.zip -DestinationPath C:\pluginval -Force
+
+      - name: Run pluginval
+        shell: pwsh
+        run: |
+          $pluginval = Get-ChildItem C:\pluginval -Filter "pluginval.exe" -Recurse | Select-Object -First 1
+          $vst3 = "C:\Program Files\Common Files\VST3\${env:PLUGIN_NAME}.vst3"
+          Write-Host "Running pluginval on: $vst3"
+          & $pluginval.FullName --validate "$vst3" --strictness-level 5 --verbose
+
+      - name: Generate test input fixtures
+        run: python -c "import sys; sys.path.insert(0, 'tests'); from utils import generate_sine; import soundfile as sf; from pathlib import Path; d = Path('tests/fixtures/input'); d.mkdir(parents=True, exist_ok=True); sf.write(d / 'sine_440hz.wav', generate_sine(), 44100)"
+
+      - name: Build C++ unit tests
+        run: |
+          cd tests/unit
+          cmake -B build -G "Visual Studio 17 2022" -A x64
+          cmake --build build --config Release
+
+      - name: Run all tests
+        run: pytest tests/ -v

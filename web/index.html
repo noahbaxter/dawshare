@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Audio Plugin</title>
+    <link rel="stylesheet" href="main.css">
+</head>
+<body>
+    <div class="container">
+        <h1>Audio Plugin</h1>
+        <div class="version">
+            <span id="update-indicator">!</span>
+            <span id="version-num"></span>
+        </div>
+
+        <div class="control-group">
+            <label for="gain-slider">Gain</label>
+            <input type="range" id="gain-slider" min="0" max="1" step="0.001" value="0.5">
+            <span class="value-display" id="gain-value">0.0 dB</span>
+        </div>
+    </div>
+
+    <!-- Update prompt overlay -->
+    <div id="update-prompt-overlay">
+        <div class="update-prompt">
+            <div class="update-prompt__title">Update Available</div>
+            <div class="update-prompt__message">
+                Audio Plugin <span class="update-prompt__version"></span> is out.
+            </div>
+            <div class="update-prompt__buttons">
+                <button class="update-prompt__no">Dismiss</button>
+                <button class="update-prompt__yes">Download</button>
+            </div>
+        </div>
+    </div>
+
+    <script type="module" src="main.js"></script>
+</body>
+</html>
