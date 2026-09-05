@@ -1,4 +1,4 @@
-# AudioPlugin
+# DawShare
 
 JUCE audio plugin. VST3/AU on macOS, VST3 on Windows, VST3/LV2/CLAP on Linux.
 
@@ -26,7 +26,7 @@ JUCE audio plugin. VST3/AU on macOS, VST3 on Windows, VST3/LV2/CLAP on Linux.
 
 New JS/CSS/images need registration in two places or the build silently breaks:
 
-1. Add file path to `juce_add_binary_data(AudioPluginData ...)` in `CMakeLists.txt`
+1. Add file path to `juce_add_binary_data(DawShareData ...)` in `CMakeLists.txt`
 2. Register in `PluginEditor.cpp` `getResource()` table
 3. BinaryData naming: hyphens are dropped entirely (NOT converted to underscores),
    dots become underscores (`my-file.js` -> `myfile_js`, not `my_file_js`).

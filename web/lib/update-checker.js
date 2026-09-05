@@ -1,4 +1,4 @@
-const STORAGE_LAST_PROMPT = 'plugin-update-last-prompt';
+const STORAGE_LAST_PROMPT = 'dawshare-update-last-prompt';
 const PROMPT_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 let openURLNative = null;

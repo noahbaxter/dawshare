@@ -16,7 +16,7 @@ PROJECT_ROOT="$( cd "$SCRIPT_DIR/.." && pwd )"
 BUILD_DIR="$PROJECT_ROOT/build"
 TESTS_DIR="$PROJECT_ROOT/tests"
 VENV_DIR="$PROJECT_ROOT/.venv"
-PLUGIN_NAME="AudioPlugin"
+PLUGIN_NAME="DawShare"
 
 # Extract PRODUCT_NAME (display name) from CMakeLists.txt
 # This is the name JUCE uses for artifacts (e.g., "Audio Plugin", "JawDrop Sub Synth")

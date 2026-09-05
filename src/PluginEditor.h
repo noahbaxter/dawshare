@@ -3,11 +3,11 @@
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 
-class AudioPluginEditor : public juce::AudioProcessorEditor, private juce::Timer
+class DawShareEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
-    explicit AudioPluginEditor(AudioPluginProcessor&);
-    ~AudioPluginEditor() override;
+    explicit DawShareEditor(DawShareProcessor&);
+    ~DawShareEditor() override;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -18,7 +18,7 @@ private:
     void pushVersion();
     void checkForUpdate();
 
-    AudioPluginProcessor& audioProcessor;
+    DawShareProcessor& audioProcessor;
     bool uiReady = false;
     bool updateCheckDone = false;
 
@@ -35,5 +35,5 @@ private:
     // Parameter attachments (connect relays to APVTS parameters)
     juce::WebSliderParameterAttachment gainAttachment;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AudioPluginEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DawShareEditor)
 };

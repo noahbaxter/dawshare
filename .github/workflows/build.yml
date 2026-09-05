@@ -1,4 +1,4 @@
-name: Build AudioPlugin
+name: Build DawShare
 
 # Cheap per-PR verification only: build all platforms, run tests, publish nothing.
 # Pushes to main and tags go to the noahbaxter/_plugins release hub instead

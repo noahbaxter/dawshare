@@ -1,6 +1,6 @@
 #include "PluginProcessor.h"
 
-AudioPluginProcessor::AudioPluginProcessor()
+DawShareProcessor::DawShareProcessor()
 #ifndef JucePlugin_PreferredChannelConfigurations
     : AudioProcessor(BusesProperties()
 #if ! JucePlugin_IsMidiEffect
@@ -18,19 +18,19 @@ AudioPluginProcessor::AudioPluginProcessor()
 #endif
 }
 
-AudioPluginProcessor::~AudioPluginProcessor()
+DawShareProcessor::~DawShareProcessor()
 {
     stopTimer();
     // No deferred latency callback may fire after teardown.
     cancelPendingUpdate();
 }
 
-void AudioPluginProcessor::timerCallback()
+void DawShareProcessor::timerCallback()
 {
     blockProbe.flush();
 }
 
-juce::AudioProcessorValueTreeState::ParameterLayout AudioPluginProcessor::createParameterLayout()
+juce::AudioProcessorValueTreeState::ParameterLayout DawShareProcessor::createParameterLayout()
 {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
 
@@ -44,12 +44,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout AudioPluginProcessor::create
     return {params.begin(), params.end()};
 }
 
-void AudioPluginProcessor::enableSmoothing(const juce::String& paramId, double smoothingTimeSeconds)
+void DawShareProcessor::enableSmoothing(const juce::String& paramId, double smoothingTimeSeconds)
 {
     smoothers[paramId].reset(currentSampleRate, smoothingTimeSeconds);
 }
 
-juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear>& AudioPluginProcessor::updateSmoother(const juce::String& paramId)
+juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear>& DawShareProcessor::updateSmoother(const juce::String& paramId)
 {
     auto& smoother = smoothers[paramId];
     if (auto* param = apvts.getRawParameterValue(paramId))
@@ -57,25 +57,25 @@ juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear>& AudioPluginProces
     return smoother;
 }
 
-void AudioPluginProcessor::setLatencySamplesDeferred(int newLatency)
+void DawShareProcessor::setLatencySamplesDeferred(int newLatency)
 {
     pendingLatencySamples.store(newLatency, std::memory_order_relaxed);
     triggerAsyncUpdate();
 }
 
-void AudioPluginProcessor::handleAsyncUpdate()
+void DawShareProcessor::handleAsyncUpdate()
 {
     setLatencySamples(pendingLatencySamples.load(std::memory_order_relaxed));
     // Some hosts cache latency at load time and don't pick up changes without this.
     updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withLatencyChanged(true));
 }
 
-const juce::String AudioPluginProcessor::getName() const
+const juce::String DawShareProcessor::getName() const
 {
     return JucePlugin_Name;
 }
 
-bool AudioPluginProcessor::acceptsMidi() const
+bool DawShareProcessor::acceptsMidi() const
 {
 #if JucePlugin_WantsMidiInput
     return true;
@@ -84,7 +84,7 @@ bool AudioPluginProcessor::acceptsMidi() const
 #endif
 }
 
-bool AudioPluginProcessor::producesMidi() const
+bool DawShareProcessor::producesMidi() const
 {
 #if JucePlugin_ProducesMidiOutput
     return true;
@@ -93,7 +93,7 @@ bool AudioPluginProcessor::producesMidi() const
 #endif
 }
 
-bool AudioPluginProcessor::isMidiEffect() const
+bool DawShareProcessor::isMidiEffect() const
 {
 #if JucePlugin_IsMidiEffect
     return true;
@@ -102,38 +102,38 @@ bool AudioPluginProcessor::isMidiEffect() const
 #endif
 }
 
-double AudioPluginProcessor::getTailLengthSeconds() const
+double DawShareProcessor::getTailLengthSeconds() const
 {
     return 0.0;
 }
 
-int AudioPluginProcessor::getNumPrograms()
+int DawShareProcessor::getNumPrograms()
 {
     return 1;
 }
 
-int AudioPluginProcessor::getCurrentProgram()
+int DawShareProcessor::getCurrentProgram()
 {
     return 0;
 }
 
-void AudioPluginProcessor::setCurrentProgram(int index)
+void DawShareProcessor::setCurrentProgram(int index)
 {
     juce::ignoreUnused(index);
 }
 
-const juce::String AudioPluginProcessor::getProgramName(int index)
+const juce::String DawShareProcessor::getProgramName(int index)
 {
     juce::ignoreUnused(index);
     return {};
 }
 
-void AudioPluginProcessor::changeProgramName(int index, const juce::String& newName)
+void DawShareProcessor::changeProgramName(int index, const juce::String& newName)
 {
     juce::ignoreUnused(index, newName);
 }
 
-void AudioPluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
+void DawShareProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     currentSampleRate = sampleRate;
     preparedBlockSize = std::max(1, samplesPerBlock);
@@ -146,12 +146,12 @@ void AudioPluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     setLatencySamples(0);
 }
 
-void AudioPluginProcessor::releaseResources()
+void DawShareProcessor::releaseResources()
 {
 }
 
 #ifndef JucePlugin_PreferredChannelConfigurations
-bool AudioPluginProcessor::isBusesLayoutSupported(const juce::AudioProcessor::BusesLayout& layouts) const
+bool DawShareProcessor::isBusesLayoutSupported(const juce::AudioProcessor::BusesLayout& layouts) const
 {
 #if JucePlugin_IsMidiEffect
     juce::ignoreUnused(layouts);
@@ -171,7 +171,7 @@ bool AudioPluginProcessor::isBusesLayoutSupported(const juce::AudioProcessor::Bu
 }
 #endif
 
-void AudioPluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
+void DawShareProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
     juce::ignoreUnused(midiMessages);
     juce::ScopedNoDenormals noDenormals;
@@ -218,7 +218,7 @@ void AudioPluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     blockProbe.endBlock(buffer, currentSampleRate);
 }
 
-bool AudioPluginProcessor::hasEditor() const
+bool DawShareProcessor::hasEditor() const
 {
     return true;
 }
@@ -226,14 +226,14 @@ bool AudioPluginProcessor::hasEditor() const
 // createEditor() lives in PluginEditor.cpp to avoid pulling WebView
 // dependencies into headless builds (unit tests with JUCE_WEB_BROWSER=0)
 
-void AudioPluginProcessor::getStateInformation(juce::MemoryBlock& destData)
+void DawShareProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     copyXmlToBinary(*xml, destData);
 }
 
-void AudioPluginProcessor::setStateInformation(const void* data, int sizeInBytes)
+void DawShareProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, sizeInBytes));
     if (xml != nullptr && xml->hasTagName(apvts.state.getType()))
@@ -244,5 +244,5 @@ void AudioPluginProcessor::setStateInformation(const void* data, int sizeInBytes
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
-    return new AudioPluginProcessor();
+    return new DawShareProcessor();
 }
