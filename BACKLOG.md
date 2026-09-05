@@ -11,14 +11,12 @@
 
 ## Known gaps
 
-- **Listener count is a placeholder.** `WhipPublisher::listeners` is never
-  updated; it needs the SFU's stats API. The UI already displays it.
-- **No reconnect.** A dropped connection stays dropped until Go Live is pressed
-  again. Needs exponential backoff in the worker.
 - **Sessions never explicitly end.** They expire on the Worker's 8h KV TTL.
   Stopping the stream should release the session.
 - **`PUBLISH_KEY` ships inside the plugin binary.** Fine for personal use, wrong
   if this is ever distributed. Would need per-user tokens from the control plane.
+- **Nothing has been run against a real SFU.** mediamtx is not installed here, so
+  the listener count falls back to 0 and the audio path is unexercised.
 - **Resampler is untested.** `OpusStreamEncoder` carries residue between calls so
   it should not drift, but that claim has no test behind it. Sine sweep in,
   THD+N against a reference.
@@ -29,14 +27,10 @@
 
 The gap is features, not styling.
 
-- **Level meters.** The first thing the eye should land on, and we have none.
-  Without one you cannot tell "not live" from "live but sending silence", which
-  is the most likely thing to go wrong mid-call.
-- **Named listener list with per-person allow/disconnect.** We show an integer
-  that nothing updates.
+- **Named listener list with per-person allow/disconnect.** The count is real
+  now, but there are no names and no way to kick anyone.
 - **Editable session name.** Ours is a random id. It should be something you can
   say out loud on a call.
-- **Session password / approval gate.** Ours is a link anyone holding it can open.
 - **Latency as a user setting.** Currently fixed.
 - **Elapsed timecode**, so it is obvious the stream is actually running.
 

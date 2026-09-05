@@ -3,7 +3,9 @@
 namespace dawshare
 {
 
-SessionInfo SessionClient::request (const juce::String& controlPlaneUrl, juce::String& errorOut)
+SessionInfo SessionClient::request (const juce::String& controlPlaneUrl,
+                                    const juce::String& password,
+                                    juce::String& errorOut)
 {
     SessionInfo info;
 
@@ -13,8 +15,13 @@ SessionInfo SessionClient::request (const juce::String& controlPlaneUrl, juce::S
         return info;
     }
 
+    auto* request = new juce::DynamicObject();
+
+    if (password.isNotEmpty())
+        request->setProperty ("password", password);
+
     juce::URL url (controlPlaneUrl.trimCharactersAtEnd ("/") + "/session");
-    url = url.withPOSTData ("{}");
+    url = url.withPOSTData (juce::JSON::toString (juce::var (request)));
 
     int statusCode = 0;
     auto options = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inPostData)

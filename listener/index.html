@@ -46,6 +46,14 @@
   .dot.live { background: #3ddc84; }
   .meta { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line);
           font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+  .pw { margin-bottom: 12px; }
+  .pw input { width: 100%; padding: 12px 14px; font: inherit; color: var(--text);
+              background: #0b0c0f; border: 1px solid var(--line); border-radius: 10px; }
+  .meter { margin-top: 22px; }
+  .meter__row { height: 7px; background: #0b0c0f; border-radius: 3px; overflow: hidden; margin-bottom: 3px; }
+  .meter__row i { display: block; height: 100%; width: 0;
+                  background: linear-gradient(to right, #3ddc84 0%, #3ddc84 70%, #f5a524 88%, #ff6b6b 97%);
+                  transition: width 60ms linear; }
 </style>
 </head>
 <body>
@@ -53,9 +61,18 @@
     <h1>DawShare</h1>
     <p class="sub" id="sub">Live mix stream</p>
 
+    <div class="pw" id="pw" hidden>
+      <input id="pw-input" type="password" placeholder="Session password" autocomplete="off">
+    </div>
+
     <button id="play">Listen</button>
 
     <div class="status" id="status"><span class="dot" id="dot"></span><span id="statusText">Ready</span></div>
+
+    <div class="meter" id="meter">
+      <div class="meter__row"><i style="width:0%"></i></div>
+      <div class="meter__row"><i style="width:0%"></i></div>
+    </div>
 
     <div class="meta">
       <span id="codec">&nbsp;</span>
@@ -69,6 +86,8 @@
 const $ = id => document.getElementById(id);
 const audio = $('audio');
 let pc = null, statsTimer = null;
+let audioCtx = null, analyser = null, meterRaf = null, meterData = null;
+const meterBars = Array.from(document.querySelectorAll('#meter .meter__row i'));
 
 function setStatus(text, kind) {
   $('statusText').textContent = text;
@@ -84,7 +103,18 @@ function sessionId() {
 }
 
 async function whepUrl(id) {
-  const res = await fetch(`/api/session/${encodeURIComponent(id)}`);
+  const pw = $('pw-input').value;
+  const query = pw ? `?p=${encodeURIComponent(pw)}` : '';
+  const res = await fetch(`/api/session/${encodeURIComponent(id)}${query}`);
+
+  if (res.status === 401) {
+    // Reveal the field only once we know the session wants one, so an
+    // unprotected link never asks for a password that does not exist.
+    $('pw').hidden = false;
+    $('pw-input').focus();
+    throw new Error(pw ? 'Wrong password' : 'This stream needs a password');
+  }
+
   if (!res.ok) throw new Error(res.status === 404 ? 'This stream has ended' : `Lookup failed (${res.status})`);
   const { whep_url } = await res.json();
   if (!whep_url) throw new Error('Stream is not configured');
@@ -118,7 +148,10 @@ async function start() {
 
     pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
     pc.addTransceiver('audio', { direction: 'recvonly' });
-    pc.ontrack = e => { audio.srcObject = e.streams[0]; };
+    pc.ontrack = e => {
+      audio.srcObject = e.streams[0];
+      startMeter(e.streams[0]);
+    };
 
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'connected') setStatus('Live', 'live');
@@ -172,8 +205,55 @@ async function showStats() {
   });
 }
 
+// Metering the received stream is the only honest proof audio is arriving.
+// "Connected" says the transport came up, which is not the same thing: a stuck
+// encoder or a muted master both look identical to a connected page.
+function startMeter(stream) {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const source = audioCtx.createMediaStreamSource(stream);
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 1024;
+    meterData = new Float32Array(analyser.fftSize);
+    source.connect(analyser);
+    // Deliberately not connected to destination: the <audio> element already
+    // plays the stream, and connecting here would double it.
+    drawMeter();
+  } catch (err) {
+    // A missing AudioContext costs the meter, not playback.
+  }
+}
+
+function drawMeter() {
+  if (!analyser) return;
+  analyser.getFloatTimeDomainData(meterData);
+
+  let peak = 0;
+  for (let i = 0; i < meterData.length; i++) {
+    const v = Math.abs(meterData[i]);
+    if (v > peak) peak = v;
+  }
+
+  const db = peak > 0 ? 20 * Math.log10(peak) : -Infinity;
+  const width = db <= -60 ? 0 : Math.min(100, ((db + 60) / 60) * 100);
+
+  for (const bar of meterBars) {
+    const current = parseFloat(bar.style.width) || 0;
+    bar.style.width = (width >= current ? width : current * 0.85) + '%';
+  }
+
+  meterRaf = requestAnimationFrame(drawMeter);
+}
+
+function stopMeter() {
+  if (meterRaf) { cancelAnimationFrame(meterRaf); meterRaf = null; }
+  analyser = null;
+  for (const bar of meterBars) bar.style.width = '0%';
+}
+
 function stopPeer() {
   if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
+  stopMeter();
   if (pc) { pc.close(); pc = null; }
   audio.srcObject = null;
   showStats.prev = undefined;

@@ -22,7 +22,9 @@ struct SessionInfo
 class SessionClient
 {
 public:
-    static SessionInfo request (const juce::String& controlPlaneUrl, juce::String& errorOut);
+    static SessionInfo request (const juce::String& controlPlaneUrl,
+                                const juce::String& password,
+                                juce::String& errorOut);
 };
 
 }  // namespace dawshare

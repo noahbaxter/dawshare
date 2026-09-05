@@ -15,6 +15,12 @@
         </div>
 
         <div class="stream">
+            <div class="meter" id="meter">
+                <div class="meter__row"><i style="width:0%"></i></div>
+                <div class="meter__row"><i style="width:0%"></i></div>
+                <div class="meter__scale"><span>-60</span><span>-24</span><span>-12</span><span>-6</span><span>0</span></div>
+            </div>
+
             <button id="go-live">Go Live</button>
 
             <div class="share" id="share" hidden>
@@ -35,6 +41,8 @@
             <summary>Settings</summary>
             <label for="control-plane">Server</label>
             <input id="control-plane" placeholder="https://dawshare.example.com" spellcheck="false">
+            <label for="session-password">Password <span class="hint">(optional)</span></label>
+            <input id="session-password" type="text" placeholder="Leave blank for an open link" spellcheck="false" autocomplete="off">
             <label for="bitrate">Quality</label>
             <select id="bitrate">
                 <option value="96000">96 kbps</option>

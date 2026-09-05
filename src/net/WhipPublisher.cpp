@@ -53,6 +53,7 @@ juce::String WhipPublisher::describe (State s)
         case State::requestingSession: return "Requesting session";
         case State::connecting:        return "Connecting";
         case State::live:              return "Live";
+        case State::reconnecting:      return "Reconnecting";
         case State::failed:            return "Failed";
     }
     return "Unknown";
@@ -84,7 +85,34 @@ void WhipPublisher::releaseResources()
 void WhipPublisher::pushAudio (const float* const* channelData, int numChannels, int numSamples,
                                float gain) noexcept
 {
-    if (! capturing.load (std::memory_order_acquire) || numSamples <= 0 || numChannels <= 0)
+    if (numSamples <= 0 || numChannels <= 0)
+        return;
+
+    const float* left  = channelData[0];
+    const float* right = numChannels > 1 ? channelData[1] : channelData[0];
+
+    // Metering happens before the capturing gate on purpose. A meter that only
+    // moves once you are live cannot tell you "not started" from "started but
+    // receiving silence", which is the failure this exists to make visible.
+    float blockPeakL = 0.0f, blockPeakR = 0.0f;
+
+    for (int i = 0; i < numSamples; ++i)
+    {
+        blockPeakL = juce::jmax (blockPeakL, std::abs (left[i]));
+        blockPeakR = juce::jmax (blockPeakR, std::abs (right[i]));
+    }
+
+    if (std::isfinite (blockPeakL))
+        for (float seen = peakL.load (std::memory_order_relaxed);
+             blockPeakL > seen && ! peakL.compare_exchange_weak (seen, blockPeakL, std::memory_order_relaxed); )
+            {}
+
+    if (std::isfinite (blockPeakR))
+        for (float seen = peakR.load (std::memory_order_relaxed);
+             blockPeakR > seen && ! peakR.compare_exchange_weak (seen, blockPeakR, std::memory_order_relaxed); )
+            {}
+
+    if (! capturing.load (std::memory_order_acquire))
         return;
 
     int start1 = 0, size1 = 0, start2 = 0, size2 = 0;
@@ -98,9 +126,6 @@ void WhipPublisher::pushAudio (const float* const* channelData, int numChannels,
         droppedBlocks.fetch_add (1, std::memory_order_relaxed);
         return;
     }
-
-    const float* left  = channelData[0];
-    const float* right = numChannels > 1 ? channelData[1] : channelData[0];
 
     // Sanitising happens here, on the copy, and never on the host's buffer. A
     // tap that laundered NaN out of the master bus would hide a bug upstream
@@ -126,12 +151,20 @@ void WhipPublisher::pushAudio (const float* const* channelData, int numChannels,
     fifo.finishedWrite (size1 + size2);
 }
 
-void WhipPublisher::goLive (const juce::String& controlPlaneUrl, int bitrateBps)
+float WhipPublisher::getAndResetPeak (int channel) noexcept
+{
+    auto& peak = channel == 0 ? peakL : peakR;
+    return peak.exchange (0.0f, std::memory_order_relaxed);
+}
+
+void WhipPublisher::goLive (const juce::String& controlPlaneUrl, int bitrateBps,
+                            const juce::String& sessionPassword)
 {
     stop();
 
     controlPlane = controlPlaneUrl;
     bitrate = bitrateBps;
+    password = sessionPassword;
 
     droppedBlocks.store (0, std::memory_order_relaxed);
     listeners.store (0, std::memory_order_relaxed);
@@ -148,23 +181,57 @@ void WhipPublisher::stop()
     signalThreadShouldExit();
     notify();
     stopThread (3000);
-    teardown();
+    teardownConnection();
     state.store (State::idle, std::memory_order_relaxed);
 }
 
 void WhipPublisher::run()
 {
-    if (! establish())
+    if (! requestSession())
     {
         state.store (State::failed, std::memory_order_relaxed);
-        teardown();
         return;
     }
 
-    state.store (State::live, std::memory_order_relaxed);
-    fifo.reset();
-    capturing.store (true, std::memory_order_release);
+    int attempt = 0;
 
+    while (! threadShouldExit())
+    {
+        state.store (attempt == 0 ? State::connecting : State::reconnecting,
+                     std::memory_order_relaxed);
+
+        if (! connect())
+        {
+            teardownConnection();
+
+            if (threadShouldExit())
+                break;
+
+            // 1s, 2s, 4s ... capped at 30s. The session is not re-requested, so
+            // the link already handed to listeners keeps working across a drop.
+            const int backoffMs = juce::jmin (30000, 1000 << juce::jmin (attempt, 5));
+            ++attempt;
+            wait (backoffMs);
+            continue;
+        }
+
+        attempt = 0;
+        state.store (State::live, std::memory_order_relaxed);
+        connectionLost.store (false, std::memory_order_release);
+        fifo.reset();
+        capturing.store (true, std::memory_order_release);
+
+        pump();
+
+        capturing.store (false, std::memory_order_release);
+        teardownConnection();
+    }
+
+    capturing.store (false, std::memory_order_release);
+}
+
+void WhipPublisher::pump()
+{
     const auto sendPacket = [this] (const std::byte* data, size_t size)
     {
         if (impl->track == nullptr || ! impl->track->isOpen())
@@ -178,10 +245,11 @@ void WhipPublisher::run()
         catch (const std::exception& e)
         {
             setError (juce::String ("Send failed: ") + e.what());
+            connectionLost.store (true, std::memory_order_release);
         }
     };
 
-    while (! threadShouldExit())
+    while (! threadShouldExit() && ! connectionLost.load (std::memory_order_acquire))
     {
         const int ready = fifo.getNumReady();
 
@@ -212,16 +280,12 @@ void WhipPublisher::run()
 
         impl->encoder.process (scratchL.data(), scratchR.data(), size1 + size2, sendPacket);
     }
-
-    capturing.store (false, std::memory_order_release);
 }
 
-bool WhipPublisher::establish()
+bool WhipPublisher::requestSession()
 {
     juce::String error;
-
-    // 1. Ask the control plane where to publish and what link to hand out.
-    impl->session = SessionClient::request (controlPlane, error);
+    impl->session = SessionClient::request (controlPlane, password, error);
 
     if (! impl->session.isValid())
     {
@@ -230,7 +294,12 @@ bool WhipPublisher::establish()
     }
 
     setShareUrl (impl->session.shareUrl);
-    state.store (State::connecting, std::memory_order_relaxed);
+    return true;
+}
+
+bool WhipPublisher::connect()
+{
+    juce::String error;
 
     if (! impl->encoder.prepare (hostRate, bitrate, error))
     {
@@ -238,13 +307,23 @@ bool WhipPublisher::establish()
         return false;
     }
 
-    // 2. Build the peer connection with a single send-only Opus track.
     try
     {
         rtc::Configuration config;
         config.iceServers.emplace_back ("stun:stun.l.google.com:19302");
 
         impl->pc = std::make_shared<rtc::PeerConnection> (config);
+
+        impl->pc->onStateChange ([this] (rtc::PeerConnection::State s)
+        {
+            if (s == rtc::PeerConnection::State::Disconnected
+                || s == rtc::PeerConnection::State::Failed
+                || s == rtc::PeerConnection::State::Closed)
+            {
+                connectionLost.store (true, std::memory_order_release);
+                notify();
+            }
+        });
 
         rtc::Description::Audio media ("audio", rtc::Description::Direction::SendOnly);
         media.addOpusCodec (opusPayloadType);
@@ -261,8 +340,8 @@ bool WhipPublisher::establish()
         packetizer->addToChain (std::make_shared<rtc::RtcpNackResponder>());
         impl->track->setMediaHandler (packetizer);
 
-        // 3. Gather candidates before POSTing. WHIP is a single request/response,
-        //    so there is no channel to trickle candidates over afterwards.
+        // Gather before POSTing. WHIP is a single request/response, so there is
+        // no channel to trickle candidates over afterwards.
         juce::WaitableEvent gathered;
 
         impl->pc->onGatheringStateChange ([&gathered] (rtc::PeerConnection::GatheringState s)
@@ -289,7 +368,6 @@ bool WhipPublisher::establish()
 
         const juce::String offer (std::string (local.value()).c_str());
 
-        // 4. WHIP: POST the offer, apply the answer.
         juce::URL whip (impl->session.whipUrl);
         whip = whip.withPOSTData (offer);
 
@@ -322,6 +400,7 @@ bool WhipPublisher::establish()
         }
 
         impl->pc->setRemoteDescription (rtc::Description (answer.toStdString(), "answer"));
+        setError ({});
         return true;
     }
     catch (const std::exception& e)
@@ -331,7 +410,7 @@ bool WhipPublisher::establish()
     }
 }
 
-void WhipPublisher::teardown()
+void WhipPublisher::teardownConnection()
 {
     if (impl == nullptr)
         return;

@@ -203,12 +203,23 @@ DawShareEditor::DawShareEditor(DawShareProcessor& p)
               .withNativeFunction("goLive", [this](const auto& args, auto complete) {
                   const auto url = args.size() > 0 ? args[0].toString() : juce::String();
                   const auto bitrate = args.size() > 1 ? (int) args[1] : 160000;
-                  audioProcessor.getPublisher().goLive(url, bitrate);
+                  const auto password = args.size() > 2 ? args[2].toString() : juce::String();
+                  audioProcessor.getPublisher().goLive(url, bitrate, password);
                   complete({});
               })
               .withNativeFunction("stopStream", [this](const auto&, auto complete) {
                   audioProcessor.getPublisher().stop();
                   complete({});
+              })
+              .withNativeFunction("meterLevels", [this](const auto&, auto complete) {
+                  // Deliberately separate from streamStatus: the meter wants
+                  // ~20Hz and status wants 1Hz, and building the status object
+                  // twenty times a second is pure waste.
+                  auto& pub = audioProcessor.getPublisher();
+                  juce::Array<juce::var> levels;
+                  levels.add (pub.getAndResetPeak (0));
+                  levels.add (pub.getAndResetPeak (1));
+                  complete (levels);
               })
               .withNativeFunction("streamStatus", [this](const auto&, auto complete) {
                   auto& pub = audioProcessor.getPublisher();

@@ -42,10 +42,40 @@ const statusText = document.getElementById('status-text');
 const dot = document.getElementById('dot');
 const controlPlane = document.getElementById('control-plane');
 const bitrate = document.getElementById('bitrate');
+const sessionPassword = document.getElementById('session-password');
 const diag = document.getElementById('diag');
 
 let live = false;
 let pollTimer = null;
+let listenerCount = 0;
+let meterTimer = null;
+
+const meterBars = Array.from(document.querySelectorAll('#meter .meter__row i'));
+
+// dBFS, floored at -60. Linear width would leave everything below -20dB
+// crammed into the left few pixels, which is exactly the range you are
+// squinting at when you suspect the stream is silent.
+function meterWidth(peak) {
+    if (!(peak > 0)) return 0;
+    const db = 20 * Math.log10(peak);
+    if (db <= -60) return 0;
+    return Math.min(100, ((db + 60) / 60) * 100);
+}
+
+async function pumpMeters() {
+    const fn = native('meterLevels');
+    if (!fn) return;
+
+    const levels = await fn();
+    for (let i = 0; i < meterBars.length; i++) {
+        const target = meterWidth(levels[i] || 0);
+        const current = parseFloat(meterBars[i].style.width) || 0;
+        // Instant attack, eased release, so a transient is visible but the bar
+        // does not flicker.
+        meterBars[i].style.width = (target >= current ? target : current * 0.75) + '%';
+        meterBars[i].classList.toggle('is-clipping', (levels[i] || 0) >= 0.999);
+    }
+}
 
 const native = name => {
     try { return getNativeFunction(name); } catch { return null; }
@@ -74,9 +104,28 @@ async function refreshStatus() {
 
     // Dropped blocks are invisible from the sending side otherwise: without
     // this you cannot tell a listener's complaint from their own connection.
-    diag.textContent = `${s.listeners || 0} listening · ${s.dropped || 0} dropped`;
+    diag.textContent = `${listenerCount} listening · ${s.dropped || 0} dropped`;
+
+    // The count comes from the SFU via the control plane, fetched here rather
+    // than in C++ so a slow HTTP call can never stall the encoder thread.
+    refreshListeners(s.shareUrl);
 
     if (state === 'Failed') stopPolling();
+}
+
+async function refreshListeners(shareUrl) {
+    if (!shareUrl) { listenerCount = 0; return; }
+
+    const id = shareUrl.split('/').pop();
+    const base = controlPlane.value.trim().replace(/\/$/, '');
+    if (!id || !base) return;
+
+    try {
+        const res = await fetch(`${base}/api/session/${id}/listeners`);
+        if (res.ok) listenerCount = (await res.json()).count || 0;
+    } catch {
+        // A failed tally is not worth surfacing as a stream error.
+    }
 }
 
 function startPolling() {
@@ -107,7 +156,7 @@ goLiveBtn.addEventListener('click', async () => {
     if (save) await save(url);
 
     const go = native('goLive');
-    if (go) await go(url, parseInt(bitrate.value, 10));
+    if (go) await go(url, parseInt(bitrate.value, 10), sessionPassword.value.trim());
 
     startPolling();
     refreshStatus();
@@ -129,6 +178,9 @@ copyBtn.addEventListener('click', async () => {
     const load = native('getControlPlane');
     if (load) controlPlane.value = (await load()) || '';
     refreshStatus();
+    // Metering runs always, not only while live: seeing signal before you go
+    // live is how you know the plugin is on the right bus.
+    meterTimer = setInterval(pumpMeters, 50);
 })();
 
 // Disable the browser context menu for native feel

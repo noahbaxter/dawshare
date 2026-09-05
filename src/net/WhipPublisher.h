@@ -28,6 +28,7 @@ public:
         requestingSession,
         connecting,
         live,
+        reconnecting,
         failed
     };
 
@@ -42,7 +43,8 @@ public:
     void pushAudio (const float* const* channelData, int numChannels, int numSamples,
                     float gain) noexcept;
 
-    void goLive (const juce::String& controlPlaneUrl, int bitrateBps);
+    void goLive (const juce::String& controlPlaneUrl, int bitrateBps,
+                 const juce::String& sessionPassword);
     void stop();
 
     State getState() const noexcept                { return state.load (std::memory_order_relaxed); }
@@ -52,12 +54,19 @@ public:
     juce::String getShareUrl() const;
     juce::String getLastError() const;
 
+    /** Peak since the last read, then resets. Metering runs whether or not the
+        stream is live, so the meter shows signal before you go live: an idle
+        meter is the difference between "not started" and "started but silent". */
+    float getAndResetPeak (int channel) noexcept;
+
     static juce::String describe (State);
 
 private:
     void run() override;
-    bool establish();
-    void teardown();
+    bool requestSession();
+    bool connect();
+    void pump();
+    void teardownConnection();
     void setError (const juce::String& message);
     void setShareUrl (const juce::String& url);
 
@@ -71,6 +80,9 @@ private:
     std::vector<float> scratchL, scratchR;
 
     std::atomic<bool>  capturing     { false };
+    std::atomic<bool>  connectionLost { false };
+    std::atomic<float> peakL          { 0.0f };
+    std::atomic<float> peakR          { 0.0f };
     std::atomic<State> state         { State::idle };
     std::atomic<int>   droppedBlocks { 0 };
     std::atomic<int>   listeners     { 0 };
@@ -78,6 +90,7 @@ private:
     double hostRate = 48000.0;
     int    bitrate  = 160000;
     juce::String controlPlane;
+    juce::String password;
 
     mutable juce::CriticalSection textLock;
     juce::String shareUrl, lastError;

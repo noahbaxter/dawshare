@@ -295,3 +295,43 @@ input[type="range"]::-moz-range-thumb {
     margin-top: 12px;
     font-variant-numeric: tabular-nums;
 }
+
+/* Meter -------------------------------------------------------------------- */
+
+.meter {
+    margin-bottom: 12px;
+}
+
+.meter__row {
+    height: 7px;
+    background: #14161c;
+    border-radius: 3px;
+    overflow: hidden;
+    margin-bottom: 3px;
+}
+
+.meter__row i {
+    display: block;
+    height: 100%;
+    /* Green up to about -12dB, amber to -3, red at the top. Positions are on
+       the same dB scale the bar width uses. */
+    background: linear-gradient(to right, #3ddc84 0%, #3ddc84 70%, #f5a524 88%, #ff6b6b 97%);
+    transition: width 60ms linear;
+}
+
+.meter__row i.is-clipping {
+    background: #ff6b6b;
+}
+
+.meter__scale {
+    display: flex;
+    justify-content: space-between;
+    font-size: 9px;
+    color: #4a5060;
+    font-variant-numeric: tabular-nums;
+    margin-top: 2px;
+}
+
+.settings .hint {
+    color: #4a5060;
+}
