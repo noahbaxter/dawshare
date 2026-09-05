@@ -1,0 +1,19 @@
+name = "dawshare"
+main = "worker.js"
+compatibility_date = "2026-09-01"
+
+[assets]
+directory = "../listener"
+binding = "ASSETS"
+
+[vars]
+# Any WHIP/WHEP-speaking SFU. mediamtx and Cloudflare Realtime both work.
+SFU_BASE = "https://sfu.example.com"
+PUBLIC_BASE = "https://dawshare.example.com"
+
+# PUBLISH_KEY is a secret, not a var:
+#   wrangler secret put PUBLISH_KEY
+
+[[kv_namespaces]]
+binding = "SESSIONS"
+id = "replace-with-kv-namespace-id"
