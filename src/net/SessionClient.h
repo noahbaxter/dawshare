@@ -22,6 +22,9 @@ struct SessionInfo
 class SessionClient
 {
 public:
+    /** Adds a scheme when one is missing: http for loopback, https otherwise. */
+    static juce::String normaliseBase (const juce::String& url);
+
     static SessionInfo request (const juce::String& controlPlaneUrl,
                                 const juce::String& password,
                                 juce::String& errorOut);

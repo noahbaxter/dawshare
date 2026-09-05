@@ -3,6 +3,30 @@
 namespace dawshare
 {
 
+juce::String SessionClient::normaliseBase (const juce::String& url)
+{
+    auto trimmed = url.trim().trimCharactersAtEnd ("/");
+
+    if (trimmed.isEmpty())
+        return trimmed;
+
+    // A bare "localhost:8099" is not a URL as far as juce::URL is concerned, and
+    // the resulting failure reads as "server unreachable" rather than "you left
+    // off the scheme". Assume http for loopback, https for anything else.
+    if (! trimmed.containsIgnoreCase ("://"))
+    {
+        const auto host = trimmed.upToFirstOccurrenceOf (":", false, false);
+        const bool isLocal = host.equalsIgnoreCase ("localhost")
+                          || host == "127.0.0.1"
+                          || host.endsWithIgnoreCase (".local");
+
+        trimmed = (isLocal ? "http://" : "https://") + trimmed;
+    }
+
+    return trimmed;
+}
+
+
 SessionInfo SessionClient::request (const juce::String& controlPlaneUrl,
                                     const juce::String& password,
                                     juce::String& errorOut)
@@ -20,7 +44,8 @@ SessionInfo SessionClient::request (const juce::String& controlPlaneUrl,
     if (password.isNotEmpty())
         request->setProperty ("password", password);
 
-    juce::URL url (controlPlaneUrl.trimCharactersAtEnd ("/") + "/session");
+    const auto base = normaliseBase (controlPlaneUrl);
+    juce::URL url (base + "/session");
     url = url.withPOSTData (juce::JSON::toString (juce::var (request)));
 
     int statusCode = 0;
@@ -33,7 +58,7 @@ SessionInfo SessionClient::request (const juce::String& controlPlaneUrl,
 
     if (stream == nullptr)
     {
-        errorOut = "Could not reach the control plane at " + controlPlaneUrl;
+        errorOut = "Could not reach the control plane at " + base;
         return info;
     }
 

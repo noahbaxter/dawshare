@@ -4,9 +4,14 @@ import { initUpdateChecker } from './lib/update-checker.js';
 const gainSlider = document.getElementById('gain-slider');
 const gainValue = document.getElementById('gain-value');
 
+// Must match the AudioParameterFloat range in PluginProcessor.cpp. The stock
+// template formula assumed a linear 0..1 gain and reported unity as +4.4 dB.
+const GAIN_MIN_DB = -60;
+const GAIN_MAX_DB = 12;
+
 function formatGainDb(normalized) {
-    if (normalized <= 0) return '-inf dB';
-    const db = 20 * Math.log10(normalized * 2);
+    const db = GAIN_MIN_DB + normalized * (GAIN_MAX_DB - GAIN_MIN_DB);
+    if (db <= GAIN_MIN_DB) return '-inf dB';
     return `${db >= 0 ? '+' : ''}${db.toFixed(1)} dB`;
 }
 
@@ -77,6 +82,17 @@ async function pumpMeters() {
     }
 }
 
+// Mirrors SessionClient::normaliseBase. A bare "localhost:8099" is not a URL,
+// and the failure otherwise reads as "server unreachable".
+function normaliseServer(value) {
+    const trimmed = (value || '').trim().replace(/\/+$/, '');
+    if (!trimmed || /:\/\//.test(trimmed)) return trimmed;
+
+    const host = trimmed.split(':')[0];
+    const isLocal = host === 'localhost' || host === '127.0.0.1' || host.endsWith('.local');
+    return (isLocal ? 'http://' : 'https://') + trimmed;
+}
+
 const native = name => {
     try { return getNativeFunction(name); } catch { return null; }
 };
@@ -117,7 +133,7 @@ async function refreshListeners(shareUrl) {
     if (!shareUrl) { listenerCount = 0; return; }
 
     const id = shareUrl.split('/').pop();
-    const base = controlPlane.value.trim().replace(/\/$/, '');
+    const base = normaliseServer(controlPlane.value);
     if (!id || !base) return;
 
     try {
@@ -145,13 +161,15 @@ goLiveBtn.addEventListener('click', async () => {
         return;
     }
 
-    const url = controlPlane.value.trim();
+    const url = normaliseServer(controlPlane.value);
     if (!url) {
         statusText.textContent = 'Set a server URL in Settings';
         dot.className = 'dot bad';
         return;
     }
 
+    // Write the normalised form back so the field shows what will be used.
+    controlPlane.value = url;
     const save = native('setControlPlane');
     if (save) await save(url);
 
