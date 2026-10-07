@@ -112,3 +112,5 @@ sessions/
 .claude/worklog.md
 
 docs/
+build-dev
+.last-build-dir

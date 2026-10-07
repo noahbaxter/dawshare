@@ -278,10 +278,23 @@ void DawShareEditor::timerCallback()
 
 void DawShareEditor::pushVersion()
 {
+    juce::String label = "v" + juce::String (JucePlugin_VersionString);
+
+    if (juce::String (DAWSHARE_BUILD_CHANNEL) == "DEV")
+    {
+        // Not a timestamp from CMake: that is evaluated at configure time, so
+        // it goes stale across incremental builds and starts lying about which
+        // binary is loaded. JUCE rebuilds its CompilationTime translation unit
+        // every build, so this changes whenever the plugin actually does.
+        label << " dev " << juce::Time::getCompilationDate().formatted ("%Y-%m-%d %H:%M");
+    }
+
     juce::String js = "(() => { "
                       "const el = document.getElementById('version-num'); "
-                      "if (el) el.textContent = 'v" JucePlugin_VersionString "'; })()";
-    webView.evaluateJavascript(js, nullptr);
+                      "if (el) el.textContent = "
+                    + label.quoted() + "; })()";
+
+    webView.evaluateJavascript (js, nullptr);
 }
 
 void DawShareEditor::checkForUpdate()

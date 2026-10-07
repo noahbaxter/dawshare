@@ -9,8 +9,15 @@
 #   ./scripts/build.sh clean           # Remove build artifacts
 #   ./scripts/build.sh clean --all     # Also remove venv and caches
 #   ./scripts/build.sh uninstall       # Remove installed plugins
+#   ./scripts/build.sh install         # Install the last build, no rebuild
+#   ./scripts/build.sh fast            # arm64 + VST3/AU only, for iterating
+#
+# Updating a plugin while the DAW is open: run `uninstall`, rescan in the DAW so
+# it drops the entry, then `install` and rescan again. Whether that beats a
+# restart depends on the host, see the note printed by `uninstall`.
 #
 # Options:
+#   --release                          # RELEASE channel (default is DEV)
 #   --no-install                       # Skip installation (release/debug)
 #   --no-launch                        # Build standalone without launching
 
@@ -24,13 +31,24 @@ APP_PATH="$STANDALONE_BUILD_DIR/${PLUGIN_NAME}_artefacts/Debug/Standalone/$PRODU
 APP_BINARY="$APP_PATH/Contents/MacOS/$PRODUCT_NAME"
 
 # Parse arguments
-MODE="Release"
+MODE="Dev"
 INSTALL=true
 LAUNCH=true
 CLEAN_ALL=false
 
+# DEV stamps the version with the commit sha and shows the compile time in the
+# UI. RELEASE is the clean version number, and is what CI builds.
+BUILD_CHANNEL="DEV"
+
 for arg in "$@"; do
     case $arg in
+        dist|Dist|DIST)
+            MODE="Dist"
+            BUILD_CHANNEL="RELEASE"
+            ;;
+        dev|Dev|DEV)
+            MODE="Dev"
+            ;;
         debug|Debug|DEBUG)
             MODE="Debug"
             ;;
@@ -40,8 +58,8 @@ for arg in "$@"; do
         uninstall|Uninstall|UNINSTALL)
             MODE="Uninstall"
             ;;
-        release|Release|RELEASE)
-            MODE="Release"
+        install|Install|INSTALL)
+            MODE="Install"
             ;;
         standalone|Standalone|STANDALONE)
             MODE="Standalone"
@@ -49,8 +67,8 @@ for arg in "$@"; do
         watch|Watch|WATCH)
             MODE="Watch"
             ;;
-        --install)
-            INSTALL=true
+        --channel=*)
+            BUILD_CHANNEL=$(echo "${arg#*=}" | tr '[:lower:]' '[:upper:]')
             ;;
         --no-install)
             INSTALL=false
@@ -65,16 +83,21 @@ for arg in "$@"; do
             echo "Usage: ./scripts/build.sh [mode] [options]"
             echo ""
             echo "Modes:"
-            echo "  release     Build Release configuration (default)"
-            echo "  debug       Build Debug configuration"
+            echo "  dev         Universal, VST3 + AU, installed. The default."
+            echo "  dist        Every format, LTO, zipped, RELEASE channel"
+            echo "  debug       Debug configuration, arm64"
             echo "  standalone  Build and launch the standalone app"
             echo "  watch       Standalone with auto-rebuild on src/web changes"
-            echo "  clean       Remove build artifacts (--all: also venv and caches)"
+            echo "  install     Install the last build without rebuilding"
             echo "  uninstall   Remove installed plugins"
+            echo "  clean       Remove build artifacts (--all: also venv and caches)"
             echo ""
             echo "Options:"
-            echo "  --no-install   Skip installation (release/debug)"
-            echo "  --no-launch    Build standalone without launching"
+            echo "  --channel=dev|release   Version labelling (dist implies release)"
+            echo "  --no-install            Skip installation"
+            echo "  --no-launch             Build standalone without launching"
+            echo ""
+            echo "dev skips LTO and the extra formats. Use dist before shipping."
             exit 0
             ;;
     esac
@@ -82,7 +105,16 @@ done
 
 echo -e "${YELLOW}=== $PLUGIN_NAME Build Script (CMake) ===${NC}"
 echo "Project root: $PROJECT_ROOT"
+echo "Channel: $BUILD_CHANNEL"
 echo "Mode: $MODE"
+
+# Remembers which directory produced the installed binaries, so `install` and
+# `dist` never disagree about what "the last build" means.
+LAST_BUILD_MARKER="$PROJECT_ROOT/.last-build-dir"
+
+record_build_dir() {
+    echo "$1" > "$LAST_BUILD_MARKER" 2>/dev/null || true
+}
 
 install_plugins() {
     local src_dir="$1"
@@ -213,7 +245,7 @@ configure_standalone() {
         echo -e "${YELLOW}Configuring CMake (first build takes ~30s)...${NC}"
         CMAKE_OUTPUT=$(cmake -B "$STANDALONE_BUILD_DIR" -G Xcode \
             -DCMAKE_OSX_ARCHITECTURES="arm64" \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
             "$PROJECT_ROOT" 2>&1) || {
             echo "$CMAKE_OUTPUT"
             echo -e "${RED}CMake configuration failed: cleaning stale build dir${NC}"
@@ -337,9 +369,92 @@ case "$MODE" in
 
     Uninstall)
         echo -e "\n${YELLOW}Removing installed plugins...${NC}"
-        rm -rf "$HOME/Library/Audio/Plug-Ins/VST3/$PLUGIN_NAME.vst3"
-        rm -rf "$HOME/Library/Audio/Plug-Ins/Components/$PLUGIN_NAME.component"
+        removed=0
+        for bundle in \
+            "$HOME/Library/Audio/Plug-Ins/VST3/$PLUGIN_NAME.vst3" \
+            "$HOME/Library/Audio/Plug-Ins/Components/$PLUGIN_NAME.component" \
+            "$HOME/Library/Audio/Plug-Ins/CLAP/$PRODUCT_NAME.clap" \
+            "$HOME/.lv2/$PRODUCT_NAME.lv2"
+        do
+            if [ -e "$bundle" ]; then
+                rm -rf "$bundle"
+                echo "  removed $bundle"
+                removed=$((removed + 1))
+            fi
+        done
+
+        if [ "$removed" -eq 0 ]; then
+            echo "  nothing installed"
+        fi
+
         echo -e "${GREEN}✓ Uninstalled${NC}"
+        echo ""
+        echo -e "${CYAN}To swap the plugin without closing the DAW:${NC}"
+        echo "  1. rescan plugins in the DAW now, so it drops the missing entry"
+        echo "  2. ./scripts/build.sh install"
+        echo "  3. rescan again"
+        echo ""
+        echo -e "${YELLOW}This does not always work.${NC} A host keeps the loaded binary"
+        echo "mapped for the life of the process, so any instance already placed on a"
+        echo "track keeps running the old code until the project is reopened. Reaper"
+        echo "generally picks up the new build on rescan; Logic caches AU validation"
+        echo "and Ableton often needs a restart regardless."
+        ;;
+
+    Dev)
+        # A universal release of five formats recompiles the JUCE plugin client
+        # wrappers once per format per architecture, which is most of the wall
+        # clock and all of it wasted when the target is one VST3 on this machine.
+        #
+        # Its own build directory on purpose: sharing one with the universal
+        # build would force a full reconfigure on every switch.
+        FAST_BUILD_DIR="$PROJECT_ROOT/build-dev"
+
+        ensure_submodules
+
+        CCACHE_ARGS=()
+        if command -v ccache >/dev/null 2>&1; then
+            CCACHE_ARGS=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+            echo -e "${CYAN}Using ccache${NC}"
+        fi
+
+        echo -e "\n${YELLOW}Configuring dev build (universal, VST3 + AU)...${NC}"
+        cmake -B "$FAST_BUILD_DIR" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DDAWSHARE_FAST_BUILD=ON \
+            -DBUILD_CHANNEL="$BUILD_CHANNEL" \
+            "${CCACHE_ARGS[@]}" \
+            > /dev/null || exit 1
+
+        echo -e "${YELLOW}Building...${NC}"
+        cmake --build "$FAST_BUILD_DIR" --config Release \
+            --target ${PLUGIN_NAME}_VST3 ${PLUGIN_NAME}_AU \
+            -j$(cpu_count) || exit 1
+
+        if [ "$INSTALL" = true ]; then
+            install_plugins "$FAST_BUILD_DIR/${PLUGIN_NAME}_artefacts/Release"
+        fi
+        record_build_dir "$FAST_BUILD_DIR"
+
+        echo ""
+        echo -e "${CYAN}VST3 + AU only, no LTO, no packaging. Run 'dist' before shipping.${NC}"
+        ;;
+
+    Install)
+        # Whichever directory built last, so this cannot silently install a
+        # stale universal build after a dev build, or the reverse.
+        last_dir=$(cat "$LAST_BUILD_MARKER" 2>/dev/null || echo "")
+        src_dir="$last_dir/${PLUGIN_NAME}_artefacts/Release"
+
+        if [ -z "$last_dir" ] || [ ! -d "$src_dir" ]; then
+            echo -e "${RED}No build found to install.${NC}"
+            echo "Run ./scripts/build.sh first."
+            exit 1
+        fi
+
+        echo -e "${CYAN}Installing from $(basename "$last_dir")${NC}"
+        install_plugins "$src_dir"
         ;;
 
     Standalone|Watch)
@@ -365,7 +480,7 @@ case "$MODE" in
         if needs_reconfigure "$BUILD_DIR"; then
             echo -e "\n${YELLOW}Configuring Debug build...${NC}"
         fi
-        cmake -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_OSX_ARCHITECTURES="arm64"
+        cmake -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_OSX_ARCHITECTURES="arm64" -DBUILD_CHANNEL="$BUILD_CHANNEL"
 
         echo -e "\n${YELLOW}Building Debug...${NC}"
         cmake --build "$BUILD_DIR" --config Debug -j$(cpu_count)
@@ -377,14 +492,19 @@ case "$MODE" in
         fi
         ;;
 
-    Release)
+    Dist)
         ensure_submodules
         check_stale_cache
 
         if needs_reconfigure "$BUILD_DIR"; then
             echo -e "\n${YELLOW}Configuring Release build (Universal Binary)...${NC}"
         fi
-        cmake -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+        CCACHE_ARGS=()
+        if command -v ccache >/dev/null 2>&1; then
+            CCACHE_ARGS=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+        fi
+
+        cmake -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DBUILD_CHANNEL="$BUILD_CHANNEL" "${CCACHE_ARGS[@]}"
 
         echo -e "\n${YELLOW}Building Release...${NC}"
         cmake --build "$BUILD_DIR" --config Release -j$(cpu_count)
@@ -431,6 +551,7 @@ case "$MODE" in
 
         if [ "$INSTALL" = true ]; then
             install_plugins "$ARTEFACTS_DIR"
+            record_build_dir "$BUILD_DIR"
         fi
 
         # Create Release Package

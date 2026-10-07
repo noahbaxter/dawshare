@@ -5,12 +5,16 @@ JUCE audio plugin. VST3/AU on macOS, VST3 on Windows, VST3/LV2/CLAP on Linux.
 ## Build
 
 ```bash
-./scripts/build.sh              # Release build + install
+./scripts/build.sh              # Dev build: universal VST3 + AU, no LTO, installed
+./scripts/build.sh dist         # Every format, LTO, zipped, RELEASE channel
 ./scripts/build.sh debug        # Debug build
 ./scripts/build.sh standalone   # Build and launch standalone app
 ./scripts/build.sh watch        # Auto-rebuild on src/web changes
+./scripts/build.sh install      # Install the last build without rebuilding
 ./scripts/build.sh clean        # Remove build artifacts
 ```
+
+`--no-install` skips installing, `--no-launch` skips launching the standalone.
 
 ## Test
 
@@ -35,7 +39,7 @@ New JS/CSS/images need registration in two places or the build silently breaks:
 ## Versioning
 
 - `VERSION` at repo root is the single source of truth; CMake reads it.
-- Local/CI builds are `DEV` channel with a timestamped version string;
+- Local/CI builds are `DEV` channel with a sha-stamped version string;
   `-DBUILD_CHANNEL=RELEASE` builds carry the plain version.
 - Releases: add a `## [x.y.z]` section to `CHANGELOG.md`, set `VERSION`, tag
   `vx.y.z`, push. The noahbaxter/_plugins hub builds, signs, and publishes.

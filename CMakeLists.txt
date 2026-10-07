@@ -12,10 +12,15 @@ if(NOT DEFINED BUILD_CHANNEL)
 endif()
 
 # Full version string including prerelease suffix (passed via -DVERSION_STRING=...)
-# For local dev builds, generate a timestamped version automatically
+# For local dev builds, stamp the version with the commit sha
 if(NOT DEFINED VERSION_STRING)
     if(BUILD_CHANNEL STREQUAL "DEV")
-        string(TIMESTAMP _timestamp "%Y%m%d%H%M%S" UTC)
+        # Deliberately no timestamp here. This lands in a compile definition on
+        # the whole target, and build.sh reconfigures every run, so a value that
+        # changed each time invalidated every translation unit in the plugin,
+        # JUCE included, and turned every incremental build into a full one.
+        # The commit sha is stable between builds. For "which binary is this",
+        # the UI shows juce::Time::getCompilationDate() instead.
         execute_process(
             COMMAND git rev-parse --short HEAD
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
@@ -26,7 +31,7 @@ if(NOT DEFINED VERSION_STRING)
         if(_short_sha STREQUAL "")
             set(_short_sha "local")
         endif()
-        set(VERSION_STRING "${DAWSHARE_VERSION}-dev.${_timestamp}.${_short_sha}")
+        set(VERSION_STRING "${DAWSHARE_VERSION}-dev.${_short_sha}")
     else()
         set(VERSION_STRING "${DAWSHARE_VERSION}")
     endif()
@@ -163,6 +168,14 @@ target_link_libraries(DawShare
         juce::juce_gui_extra
     PUBLIC
         juce::juce_recommended_config_flags
-        juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags
 )
+
+# Link-time optimisation dominates the link step, which is most of an
+# incremental build once only one source file changed. Worth it for anything
+# shipped, pure tax while iterating.
+option(DAWSHARE_FAST_BUILD "Skip LTO for faster dev iteration" OFF)
+
+if(NOT DAWSHARE_FAST_BUILD)
+    target_link_libraries(DawShare PUBLIC juce::juce_recommended_lto_flags)
+endif()
