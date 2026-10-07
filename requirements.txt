@@ -2,3 +2,7 @@ pytest>=7.0.0
 pedalboard>=0.8.0
 numpy>=1.21.0
 soundfile>=0.12.0
+
+# tests/integration/test_stream_endtoend.py: subscribes to the relay the way
+# the listener page does, with no browser in the loop.
+websockets>=13.0

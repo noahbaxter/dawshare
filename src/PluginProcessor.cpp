@@ -1,5 +1,41 @@
 #include "PluginProcessor.h"
 
+// Baked in so installing the plugin is the entire setup. Forks point it at
+// their own relay with cmake -DDAWSHARE_RELAY_URL=https://... ; the fallback
+// below only applies to builds that bypass CMake.
+#ifndef DAWSHARE_RELAY_URL
+ #define DAWSHARE_RELAY_URL "https://dawshare.dichoticstudios.com"
+#endif
+
+juce::String DawShareProcessor::serverUrl()
+{
+    return juce::SystemStats::getEnvironmentVariable ("DAWSHARE_SERVER", DAWSHARE_RELAY_URL);
+}
+
+void DawShareProcessor::startStream()
+{
+    // Made once and kept with the project, so a stop/start or a reopened
+    // session keeps the link that was already shared.
+    auto secret = apvts.state.getProperty ("streamSecret", juce::String()).toString();
+
+    if (secret.isEmpty())
+    {
+        secret = juce::Uuid().toString();
+        apvts.state.setProperty ("streamSecret", secret, nullptr);
+    }
+
+    apvts.state.setProperty ("streamLive", true, nullptr);
+
+    publisher.goLive (serverUrl(), secret,
+                      apvts.state.getProperty ("streamPassword", juce::String()).toString());
+}
+
+void DawShareProcessor::stopStream()
+{
+    apvts.state.setProperty ("streamLive", false, nullptr);
+    publisher.stop();
+}
+
 DawShareProcessor::DawShareProcessor()
 #ifndef JucePlugin_PreferredChannelConfigurations
     : AudioProcessor(BusesProperties()
@@ -144,10 +180,15 @@ void DawShareProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     // Latency-introducing DSP should report here so the host has it from the
     // first block, then use setLatencySamplesDeferred() for runtime changes.
     setLatencySamples(0);
+
+    publisher.prepare(sampleRate, preparedBlockSize);
 }
 
 void DawShareProcessor::releaseResources()
 {
+    // Deliberately does not stop the stream. Hosts call this around every
+    // render, bounce and consolidate, then prepare again, and a broadcast that
+    // ended each time would have to be restarted by hand mid-session.
 }
 
 #ifndef JucePlugin_PreferredChannelConfigurations
@@ -189,31 +230,22 @@ void DawShareProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     // chunks of <= preparedBlockSize, e.g.:
     //   for (int offset = 0; offset < numSamples; offset += preparedBlockSize)
     //       processChunk(offset, std::min(preparedBlockSize, numSamples - offset));
-    // The per-sample gain below is size-independent, so no chunking is needed.
+    // The tap below is size-independent, so no chunking is needed.
 
-    // Process audio with smoothed parameters
+    // DawShare is a tap, not an effect. The host's audio passes through
+    // untouched: anything else would mean the plugin colours the mix it is
+    // supposed to be reporting on. "gain" trims the outgoing stream only.
     auto& gainSmoother = updateSmoother("gain");
-    for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
-    {
-        float gain = juce::Decibels::decibelsToGain(gainSmoother.getNextValue());
+    const float streamGain = juce::Decibels::decibelsToGain(gainSmoother.getTargetValue());
+    gainSmoother.skip(buffer.getNumSamples());
 
-        for (int channel = 0; channel < totalNumInputChannels; ++channel)
-        {
-            auto* channelData = buffer.getWritePointer(channel);
-            channelData[sample] *= gain;
-        }
-    }
-
-    // Sanitize output: replace NaN/Inf with 0.0f
-    for (int channel = 0; channel < totalNumOutputChannels; ++channel)
-    {
-        auto* channelData = buffer.getWritePointer(channel);
-        for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
-        {
-            if (!std::isfinite(channelData[sample]))
-                channelData[sample] = 0.0f;
-        }
-    }
+    // An offline render runs as fast as the machine allows, not at playback
+    // speed, so to a listener it would be seconds of audio arriving in a burst.
+    if (! isNonRealtime())
+        publisher.pushAudio(buffer.getArrayOfReadPointers(),
+                            totalNumInputChannels,
+                            buffer.getNumSamples(),
+                            streamGain);
 
     blockProbe.endBlock(buffer, currentSampleRate);
 }
@@ -238,7 +270,29 @@ void DawShareProcessor::setStateInformation(const void* data, int sizeInBytes)
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, sizeInBytes));
     if (xml != nullptr && xml->hasTagName(apvts.state.getType()))
     {
+        // A host may hand state back to a plugin that is already broadcasting.
+        // That must not end the stream or change its link, so the running
+        // stream's settings win over whatever the incoming state says.
+        static const char* const streamKeys[] = { "streamSecret", "streamPassword", "streamLive" };
+
+        const bool wasLive = (bool) apvts.state.getProperty("streamLive", false);
+        juce::var kept[3];
+
+        for (int i = 0; i < 3; ++i)
+            kept[i] = apvts.state.getProperty(streamKeys[i]);
+
         apvts.replaceState(juce::ValueTree::fromXml(*xml));
+
+        if (wasLive)
+        {
+            for (int i = 0; i < 3; ++i)
+                apvts.state.setProperty(streamKeys[i], kept[i], nullptr);
+        }
+        else if ((bool) apvts.state.getProperty("streamLive", false))
+        {
+            // Saved while live: pick the broadcast back up, same link.
+            startStream();
+        }
     }
 }
 

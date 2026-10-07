@@ -86,6 +86,9 @@ run_unit_tests() {
     pytest "$TESTS_DIR/unit" $VERBOSE
 }
 
+# The end-to-end stream test needs a relay to publish to (./scripts/dev.sh
+# runs one). Without this variable those tests skip and the rest still run.
+#   DAWSHARE_TEST_SERVER=http://localhost:8787 ./scripts/test.sh integration
 run_integration_tests() {
     echo -e "\n${BLUE}=== Running Integration Tests ===${NC}"
     plugin_installed || return 0

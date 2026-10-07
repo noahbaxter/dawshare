@@ -115,3 +115,5 @@ docs/
 build-dev
 .last-build-dir
 server/.wrangler/
+tests/browser/node_modules/
+tests/browser/package-lock.json

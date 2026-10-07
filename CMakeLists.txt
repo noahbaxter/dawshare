@@ -123,6 +123,7 @@ target_sources(DawShare
         src/PluginProcessor.cpp
         src/PluginEditor.cpp
         src/audio/PcmStreamEncoder.cpp
+        src/net/StreamPublisher.cpp
 )
 
 # Binary data for web files
@@ -138,6 +139,11 @@ juce_add_binary_data(DawShareData
         web/lib/update-checker.js
 )
 
+# The relay the plugin publishes to. A fork points this at its own `server/`
+# deployment; the default is what makes install-and-click work with no setup.
+set(DAWSHARE_RELAY_URL "https://dawshare.dichoticstudios.com"
+    CACHE STRING "Relay base URL baked into the plugin")
+
 target_compile_definitions(DawShare
     PUBLIC
         JUCE_STRICT_REFCOUNTEDPOINTER=1
@@ -149,6 +155,7 @@ target_compile_definitions(DawShare
         DONT_SET_USING_JUCE_NAMESPACE=1
         DAWSHARE_BUILD_CHANNEL="${BUILD_CHANNEL}"
         DAWSHARE_VERSION_STRING="${VERSION_STRING}"
+        DAWSHARE_RELAY_URL="${DAWSHARE_RELAY_URL}"
 )
 
 # =============================================================================

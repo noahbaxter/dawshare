@@ -25,8 +25,6 @@ PLUGIN_PATH = Path.home() / "Library/Audio/Plug-Ins/VST3/DawShare.vst3"
 # Add more settings here as plugin grows
 GAIN_SETTINGS = [
     (0.0, "unity"),
-    (-6.0, "minus_6db"),
-    (6.0, "plus_6db"),
 ]
 
 

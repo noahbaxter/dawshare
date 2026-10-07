@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 #include <unordered_map>
 #include "util/ProcessBlockProbe.h"
+#include "net/StreamPublisher.h"
 
 class DawShareProcessor : public juce::AudioProcessor,
                              private juce::AsyncUpdater,
@@ -41,6 +42,18 @@ public:
 
     juce::AudioProcessorValueTreeState& getAPVTS() { return apvts; }
 
+    dawshare::StreamPublisher& getPublisher() { return publisher; }
+
+    /** Starts broadcasting with the password saved in this project's state,
+        and records that it is live. A project saved while live starts again by
+        itself when it is reopened, to the same link. */
+    void startStream();
+    void stopStream();
+
+    /** The relay to publish to. Baked in at build time; DAWSHARE_SERVER in the
+        environment overrides it, which is how a local relay gets tested. */
+    static juce::String serverUrl();
+
 protected:
     // Call in prepareToPlay to enable smoothing for a parameter
     void enableSmoothing(const juce::String& paramId, double smoothingTimeSeconds = 0.02);
@@ -66,6 +79,8 @@ private:
     // Debug-only audio-callback diagnostics (no-op in release): timing budget,
     // late callbacks, NaN/Inf, peaks. Logs to /tmp/<plugin>_timing.log.
     plugin_util::ProcessBlockProbe blockProbe;
+
+    dawshare::StreamPublisher publisher;
 
     juce::AudioProcessorValueTreeState apvts;
     std::unordered_map<juce::String, juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear>> smoothers;
