@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DawShare</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0e0f12;
+    --panel: #17191f;
+    --line: #262a33;
+    --text: #e8eaf0;
+    --muted: #8b93a5;
+    --accent: #5ac8fa;
+    --bad: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    /* minmax(0, ...) so a wide row inside the card shrinks instead of pushing
+       the card past the edge of a narrow screen. */
+    display: grid; place-items: center; grid-template-columns: minmax(0, 1fr);
+    background: var(--bg); color: var(--text);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    padding: 24px;
+  }
+  .card {
+    width: 100%; max-width: 380px;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 32px 28px; text-align: center;
+  }
+  h1 { margin: 0 0 24px; font-size: 17px; font-weight: 600; }
+  button {
+    width: 100%; padding: 15px; font: inherit; font-weight: 600;
+    color: #06121a; background: var(--accent);
+    border: 0; border-radius: 10px; cursor: pointer;
+  }
+  button:disabled { opacity: .45; cursor: default; }
+  button.stop { background: var(--line); color: var(--text); }
+  .status { margin-top: 20px; font-size: 13px; color: var(--muted); min-height: 20px; }
+  .status.error { color: var(--bad); }
+  .dot {
+    display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--muted); margin-right: 7px; vertical-align: 1px;
+  }
+  .dot.live { background: #3ddc84; }
+  #password { width: 100%; margin-top: 12px; padding: 12px 14px; font: inherit; color: var(--text);
+              background: #0b0c0f; border: 1px solid var(--line); border-radius: 10px; }
+  .meter { margin-top: 22px; }
+  .meter__row { height: 7px; background: #0b0c0f; border-radius: 3px; overflow: hidden; margin-bottom: 3px; }
+  .meter__row i { display: block; height: 100%; width: 0;
+                  background: linear-gradient(to right, #3ddc84 0%, #3ddc84 70%, #f5a524 88%, #ff6b6b 97%); }
+  .volume { display: flex; align-items: center; gap: 10px; margin-top: 18px;
+            font-size: 12px; color: var(--muted); }
+  .volume input { flex: 1; min-width: 0; accent-color: var(--accent); }
+  .volume output { width: 48px; text-align: right; font-variant-numeric: tabular-nums; }
+  .volume select { flex: none; }
+  .meta { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line);
+          font-size: 12px; color: var(--muted);
+          display: flex; justify-content: space-between; align-items: center; }
+  select { font: inherit; color: var(--text); background: #0b0c0f;
+           border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>DawShare</h1>
+
+    <button id="play">Listen</button>
+
+    <input id="password" type="password" placeholder="Password, then Enter" autocomplete="off" hidden>
+
+    <div class="status" id="status"><span class="dot" id="dot"></span><span id="statusText">Ready</span></div>
+
+    <div class="meter">
+      <div class="meter__row"><i></i></div>
+      <div class="meter__row"><i></i></div>
+    </div>
+
+    <label class="volume">Volume
+      <input id="volume" type="range" min="-40" max="0" step="0.5" value="0" title="Double-click to reset">
+      <output id="volumeText">0 dB</output>
+      <select id="boost" title="Extra gain for a quiet stream. Loud material will distort.">
+        <option value="0">Boost</option>
+        <option value="6">+6 dB</option>
+        <option value="12">+12 dB</option>
+      </select>
+    </label>
+
+    <div class="meta">
+      <label>Latency
+        <select id="latency">
+          <option value="0.1">0.1 s</option>
+          <option value="0.2">0.2 s</option>
+          <option value="0.3" selected>0.3 s</option>
+          <option value="0.5">0.5 s</option>
+          <option value="1">1 s</option>
+          <option value="2">2 s</option>
+        </select>
+      </label>
+      <span id="stats">&nbsp;</span>
+    </div>
+  </div>
+
+<script>
+// Every frame is an 8 byte header (u32 sequence, u8 format, u8 channels,
+// u16 sample rate) followed by interleaved 16-bit little-endian PCM. Format is
+// 1 for that layout and nothing else exists yet. The stream is always 48 kHz
+// stereo: the plugin resamples, so the page never has to.
+const RATE = 48000;
+const HEADER_BYTES = 8;
+
+// Runs on the audio thread. Playback is bit-exact: samples are copied out as
+// they arrived, never resampled. The sender's clock and this machine's drift
+// apart by a few samples a second, so the buffer slowly grows or shrinks, and
+// that is corrected by a short crossfaded jump once it has drifted too far
+// rather than by bending the pitch of everything continuously.
+const WORKLET = `
+class Player extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.size = sampleRate * 8;
+    this.left = new Float32Array(this.size);
+    this.right = new Float32Array(this.size);
+    this.read = 0;
+    this.write = 0;
+    this.fill = 0;
+    this.target = Math.round(sampleRate * 0.3);
+    this.playing = false;
+    this.fadeIn = false;
+    this.played = 0;
+    this.dropouts = 0;
+    this.resetWindow();
+    this.sinceReport = 0;
+
+    this.port.onmessage = event => {
+      if (event.data instanceof ArrayBuffer) this.push(event.data);
+      else if (event.data.target) {
+        // Rebuffer to the new depth rather than waiting for drift to get there.
+        this.target = Math.round(sampleRate * event.data.target);
+        this.playing = false;
+      }
+    };
+  }
+
+  resetWindow() {
+    this.trough = Infinity;
+    this.crest = 0;
+    this.windowLeft = sampleRate * 4;
+  }
+
+  push(buffer) {
+    // A format this page does not know is dropped. Playing bytes of an unknown
+    // layout as if they were samples is full-scale noise in someone's ears.
+    if (new Uint8Array(buffer, 4, 1)[0] !== 1) return;
+
+    const pcm = new Int16Array(buffer, ${HEADER_BYTES});
+    const frames = pcm.length >> 1;
+
+    // Only reachable if playback has stalled for seconds. Oldest goes first.
+    if (this.fill + frames > this.size) this.discard(this.fill + frames - this.size);
+
+    let w = this.write;
+    for (let i = 0; i < frames; i++) {
+      this.left[w] = pcm[2 * i] / 32768;
+      this.right[w] = pcm[2 * i + 1] / 32768;
+      if (++w === this.size) w = 0;
+    }
+
+    this.write = w;
+    this.fill += frames;
+  }
+
+  // Negative steps back into audio that has already played.
+  discard(frames) {
+    this.read = (this.read + frames + this.size) % this.size;
+    this.fill -= frames;
+  }
+
+  process(inputs, outputs) {
+    const outL = outputs[0][0];
+    const outR = outputs[0][1] || outL;
+    const n = outL.length;
+
+    this.sinceReport += n;
+    if (this.sinceReport >= sampleRate / 5) {
+      this.sinceReport = 0;
+      this.port.postMessage({ playing: this.playing, fill: this.fill, dropouts: this.dropouts });
+    }
+
+    if (!this.playing) {
+      if (this.fill < this.target + n) return true;
+
+      // After a stall the backlog arrives all at once. Playing it from the
+      // start would leave the listener permanently that far behind.
+      this.discard(this.fill - this.target - n);
+      this.playing = true;
+      this.fadeIn = true;
+      this.resetWindow();
+    }
+
+    // Drift correction, judged over a few seconds because the instantaneous
+    // level jumps with every arriving frame. Too deep is read off the trough.
+    // Too shallow is read off the crest, not the trough: a network stall also
+    // drags the trough down, but the burst that follows restores the crest,
+    // and only real drift lowers both.
+    let skip = 0;
+    if (this.windowLeft <= 0) {
+      const slack = Math.max(this.target / 2, sampleRate / 10);
+      const excess = this.trough - this.target;
+      const shortfall = this.target - this.crest;
+
+      if (excess > slack && this.fill >= excess + n) skip = excess;
+      else if (shortfall > slack && shortfall <= this.played) skip = -shortfall;
+
+      this.resetWindow();
+    }
+
+    // Running dry. Fade the last block out instead of cutting it off, then
+    // wait for the buffer to refill.
+    const fadeOut = this.fill < 2 * n + skip;
+
+    let r = this.read;
+    let s = (r + skip + this.size) % this.size;
+
+    for (let i = 0; i < n; i++) {
+      let l = this.left[r], rr = this.right[r];
+
+      if (skip) {
+        const t = i / n;
+        l = l * (1 - t) + this.left[s] * t;
+        rr = rr * (1 - t) + this.right[s] * t;
+        if (++s === this.size) s = 0;
+      }
+
+      const gain = this.fadeIn ? i / n : fadeOut ? 1 - i / n : 1;
+      outL[i] = l * gain;
+      outR[i] = rr * gain;
+      if (++r === this.size) r = 0;
+    }
+
+    this.discard(n + skip);
+    this.fadeIn = false;
+    this.windowLeft -= n;
+    if (this.fill < this.trough) this.trough = this.fill;
+    if (this.fill > this.crest) this.crest = this.fill;
+
+    // How far back the ring still holds audio that has not been overwritten.
+    this.played = Math.min(this.played + n + skip, this.size - this.fill - sampleRate);
+
+    if (fadeOut) {
+      this.playing = false;
+      this.dropouts++;
+    }
+
+    return true;
+  }
+}
+
+registerProcessor('player', Player);
+`;
+
+const $ = id => document.getElementById(id);
+const meterBars = Array.from(document.querySelectorAll('.meter__row i'));
+
+let ctx = null, player = null, volume = null, analysers = [], meterData = null, meterRaf = null;
+let socket = null, retryTimer = null;
+let listening = false, connected = false, broadcasting = false;
+let locked = false, wrong = false, password = '';
+let stats = { playing: false, fill: 0, dropouts: 0 };
+
+function roomId() {
+  const m = location.pathname.match(/\/s\/([\w-]+)/);
+  return m ? m[1] : new URLSearchParams(location.search).get('s');
+}
+
+function render() {
+  let text = 'Ready', kind = '';
+
+  if (listening) {
+    if (!connected) text = 'Connecting';
+    else if (!broadcasting) text = 'Waiting for the broadcast to start';
+    else if (locked) text = wrong ? 'Wrong password' : 'This stream needs a password';
+    else if (stats.playing) { text = 'Live'; kind = 'live'; }
+    else text = 'Buffering';
+  }
+
+  // Shown only once the relay says one is needed, so an open link never asks
+  // for a password that does not exist.
+  const ask = listening && locked;
+  if ($('password').hidden === ask) {
+    $('password').hidden = !ask;
+    if (ask) $('password').focus();
+  }
+
+  $('statusText').textContent = text;
+  $('dot').className = 'dot' + (kind === 'live' ? ' live' : '');
+
+  $('stats').textContent = listening && stats.playing
+    ? `${Math.round(stats.fill / RATE * 1000)} ms buffered` + (stats.dropouts ? ` · ${stats.dropouts} dropouts` : '')
+    : ' ';
+}
+
+function fail(message) {
+  $('statusText').textContent = message;
+  $('status').className = 'status error';
+}
+
+function connect() {
+  const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  socket = new WebSocket(`${scheme}//${location.host}/sub/${roomId()}`);
+  socket.binaryType = 'arraybuffer';
+
+  socket.onopen = () => {
+    connected = true;
+    // A reconnect should not make them type it again.
+    if (password) socket.send(JSON.stringify({ password }));
+    render();
+  };
+
+  socket.onmessage = event => {
+    if (typeof event.data === 'string') {
+      const state = JSON.parse(event.data);
+      broadcasting = !!state.live;
+      locked = !!state.locked;
+      wrong = !!state.wrong;
+      render();
+      return;
+    }
+
+    // Transferred, not copied: this arrives fifty times a second.
+    player.port.postMessage(event.data, [event.data]);
+  };
+
+  // Listening outlives any one connection. The broadcaster stopping does not
+  // close this socket, so a close here is the network, and worth retrying.
+  socket.onclose = () => {
+    connected = broadcasting = locked = wrong = false;
+    render();
+    if (listening) retryTimer = setTimeout(connect, 1000);
+  };
+}
+
+async function start() {
+  $('play').disabled = true;
+
+  try {
+    // Fixed rate, so the browser does any conversion to the output device and
+    // the buffer arithmetic stays in the stream's own sample count.
+    ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: RATE });
+    await ctx.resume();
+
+    const module = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
+    await ctx.audioWorklet.addModule(module);
+    URL.revokeObjectURL(module);
+
+    player = new AudioWorkletNode(ctx, 'player', { numberOfInputs: 0, outputChannelCount: [2] });
+    player.port.onmessage = event => { stats = event.data; render(); };
+    player.port.postMessage({ target: Number($('latency').value) });
+
+    // Volume is the listener's own and sits after the meter's tap, so the
+    // meter keeps showing the level that was sent, not the level chosen here.
+    volume = ctx.createGain();
+    volume.gain.value = volumeGain();
+    player.connect(volume);
+    volume.connect(ctx.destination);
+
+    const splitter = ctx.createChannelSplitter(2);
+    player.connect(splitter);
+    analysers = [0, 1].map(channel => {
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      splitter.connect(analyser, channel);
+      return analyser;
+    });
+    meterData = new Float32Array(1024);
+    drawMeter();
+  } catch (err) {
+    stop();
+    fail('This browser cannot play the stream');
+    return;
+  }
+
+  listening = true;
+  connect();
+
+  $('status').className = 'status';
+  $('play').textContent = 'Stop';
+  $('play').className = 'stop';
+  $('play').disabled = false;
+  $('play').onclick = stop;
+  render();
+}
+
+function stop() {
+  listening = connected = broadcasting = locked = wrong = false;
+  stats = { playing: false, fill: 0, dropouts: 0 };
+
+  clearTimeout(retryTimer);
+  if (socket) { socket.onclose = null; socket.close(); socket = null; }
+  if (meterRaf) { cancelAnimationFrame(meterRaf); meterRaf = null; }
+  if (ctx) { ctx.close(); ctx = null; }
+  player = volume = null;
+  analysers = [];
+  for (const bar of meterBars) bar.style.width = '0%';
+
+  $('play').textContent = 'Listen';
+  $('play').className = '';
+  $('play').disabled = false;
+  $('play').onclick = start;
+  render();
+}
+
+// Moves like a programme meter rather than tracking every sample peak: an
+// eased rise over a few tens of milliseconds, then an even 9 dB a second fall.
+// Raw peaks jump with each transient, and a bar that follows them exactly
+// reads as flicker, not level.
+const METER_RISE_SECONDS = 0.06;
+const METER_FALL = 9 / 60 * 100;
+let meterLevels = [0, 0], meterTime = 0;
+
+function drawMeter(now = performance.now()) {
+  const dt = Math.min(0.1, (now - meterTime) / 1000);
+  const rise = 1 - Math.exp(-dt / METER_RISE_SECONDS);
+  meterTime = now;
+
+  analysers.forEach((analyser, channel) => {
+    analyser.getFloatTimeDomainData(meterData);
+
+    let peak = 0;
+    for (let i = 0; i < meterData.length; i++) peak = Math.max(peak, Math.abs(meterData[i]));
+
+    const db = peak > 0 ? 20 * Math.log10(peak) : -Infinity;
+    const width = db <= -60 ? 0 : Math.min(100, ((db + 60) / 60) * 100);
+    const level = meterLevels[channel];
+    meterLevels[channel] = width > level
+      ? level + (width - level) * rise
+      : Math.max(width, level - METER_FALL * dt);
+    meterBars[channel].style.width = meterLevels[channel] + '%';
+  });
+
+  meterRaf = requestAnimationFrame(drawMeter);
+}
+
+$('password').onkeydown = event => {
+  if (event.key !== 'Enter' || !socket || socket.readyState !== WebSocket.OPEN) return;
+  password = $('password').value;
+  socket.send(JSON.stringify({ password }));
+};
+
+// In dB, because that is how loudness is heard: equal steps of the slider are
+// equal steps in level. The bottom of the travel is silence, not just -40.
+//
+// The slider only turns down. Going above the level that was sent is a
+// separate, deliberate choice, because on a loud mix it distorts and a slider
+// that could be nudged there by accident would do that to people unasked.
+function volumeGain() {
+  const db = Number($('volume').value);
+  return db <= Number($('volume').min) ? 0 : Math.pow(10, (db + Number($('boost').value)) / 20);
+}
+
+function applyVolume() {
+  const db = Number($('volume').value);
+  $('volumeText').textContent = db <= Number($('volume').min) ? 'Muted' : `${db} dB`;
+
+  // Eased over a few milliseconds. Stepping the gain directly clicks.
+  if (volume) volume.gain.setTargetAtTime(volumeGain(), ctx.currentTime, 0.015);
+
+  try {
+    localStorage.setItem('volume', $('volume').value);
+    localStorage.setItem('boost', $('boost').value);
+  } catch { /* private mode */ }
+}
+
+$('volume').oninput = applyVolume;
+$('volume').ondblclick = () => { $('volume').value = 0; applyVolume(); };
+$('boost').onchange = applyVolume;
+
+try {
+  // Clamped: an earlier version of this page let the slider itself go to +12.
+  const saved = Number(localStorage.getItem('volume'));
+  if (isFinite(saved)) $('volume').value = Math.min(0, saved);
+
+  const boost = localStorage.getItem('boost');
+  if (boost && $('boost').querySelector(`option[value="${boost}"]`)) $('boost').value = boost;
+} catch { /* private mode */ }
+
+applyVolume();
+
+$('latency').onchange = () => {
+  try { localStorage.setItem('latency', $('latency').value); } catch { /* private mode */ }
+  if (player) player.port.postMessage({ target: Number($('latency').value) });
+};
+
+try {
+  const saved = localStorage.getItem('latency');
+  if (saved && $('latency').querySelector(`option[value="${saved}"]`)) $('latency').value = saved;
+} catch { /* private mode */ }
+
+// Otherwise the room keeps counting a listener who closed the tab until TCP
+// gives up on them. pagehide rather than beforeunload: it fires on mobile too.
+addEventListener('pagehide', () => { if (socket) socket.close(); });
+
+$('play').onclick = start;
+
+if (!roomId()) {
+  fail('Open the link from the plugin, not this page');
+  $('play').disabled = true;
+}
+</script>
+</body>
+</html>

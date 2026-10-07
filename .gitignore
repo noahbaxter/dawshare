@@ -114,3 +114,4 @@ sessions/
 docs/
 build-dev
 .last-build-dir
+server/.wrangler/

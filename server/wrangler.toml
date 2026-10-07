@@ -1,0 +1,34 @@
+name = "dawshare"
+main = "worker.js"
+compatibility_date = "2026-09-01"
+
+[assets]
+directory = "../listener"
+binding = "ASSETS"
+
+# Binds the hostname the plugin ships pointing at, so a stock build works with
+# no setup. Wrangler creates the DNS record itself, which needs the zone on the
+# same account as the worker. A fork without a domain deletes this block and
+# lives on its workers.dev URL.
+[[routes]]
+pattern = "dawshare.dichoticstudios.com"
+custom_domain = true
+
+[[durable_objects.bindings]]
+name = "ROOM"
+class_name = "Room"
+
+# SQLite-backed, which is the variant available on the free plan.
+#
+# v1 names two classes this worker no longer has. It stays because migrations
+# are a log: the live deployment already applied it, and Cloudflare refuses a
+# deploy whose history does not start with what it has on record. A fresh
+# deployment on another account runs both in order and ends in the same place.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SessionRelay", "StatsStore"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Room"]
+deleted_classes = ["SessionRelay", "StatsStore"]
