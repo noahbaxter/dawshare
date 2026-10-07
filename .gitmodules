@@ -4,3 +4,6 @@
 [submodule "third_party/clap-juce-extensions"]
 	path = third_party/clap-juce-extensions
 	url = https://github.com/free-audio/clap-juce-extensions.git
+[submodule "third_party/IXWebSocket"]
+	path = third_party/IXWebSocket
+	url = https://github.com/machinezone/IXWebSocket.git

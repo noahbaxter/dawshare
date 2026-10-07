@@ -150,8 +150,25 @@ target_compile_definitions(DawShare
         DAWSHARE_VERSION_STRING="${VERSION_STRING}"
 )
 
+# =============================================================================
+# WebSocket client
+# =============================================================================
+
+# On macOS this uses the system's own TLS and needs nothing else. On Windows
+# IXWebSocket looks for Mbed TLS and on Linux for OpenSSL, through
+# find_package, so those have to be installed where CMake can see them.
+set(USE_TLS ON CACHE BOOL "" FORCE)
+
+# Per-message deflate is the only thing zlib is for here, and PCM does not
+# compress.
+set(USE_ZLIB OFF CACHE BOOL "" FORCE)
+set(IXWEBSOCKET_INSTALL OFF CACHE BOOL "" FORCE)
+
+add_subdirectory(third_party/IXWebSocket EXCLUDE_FROM_ALL)
+
 target_link_libraries(DawShare
     PRIVATE
+        ixwebsocket
         DawShareData
         juce::juce_audio_basics
         juce::juce_audio_devices
