@@ -3,6 +3,8 @@
 #include "BinaryData.h"
 #include "util/version_compare.h"
 
+#include "StandaloneHooks.h"
+
 // Update manifest published by the release hub (noahbaxter/_plugins) on each
 // release: { "version": "x.y.z", "url": "https://..." }
 static const char* const kUpdateManifestUrl =
@@ -59,7 +61,7 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        g.fillAll(juce::Colour(0xff1a1a1a));
+        g.fillAll(juce::Colour(dawshare::panelBackground));
 
         for (int i = 0; i < numDistros; ++i)
         {
@@ -188,6 +190,106 @@ DawShareEditor::DawShareEditor(DawShareProcessor& p)
                       juce::URL(args[0].toString()).launchInDefaultBrowser();
                   complete({});
               })
+              .withNativeFunction("copyText", [](const auto& args, auto complete) {
+                  // The WebView's own clipboard API is not available in every
+                  // host, and a copy button that silently does nothing is
+                  // worse than none.
+                  if (args.size() > 0)
+                      juce::SystemClipboard::copyTextToClipboard(args[0].toString());
+                  complete({});
+              })
+              .withNativeFunction("getSettings", [this](const auto&, auto complete) {
+                  // These ride along in the APVTS ValueTree, so they save with
+                  // the project without touching getStateInformation.
+                  const auto& state = audioProcessor.getAPVTS().state;
+                  auto* obj = new juce::DynamicObject();
+                  obj->setProperty("password", state.getProperty("streamPassword", juce::String()).toString());
+                  complete(juce::var(obj));
+              })
+              .withNativeFunction("goLive", [this](const auto& args, auto complete) {
+                  auto& state = audioProcessor.getAPVTS().state;
+                  state.setProperty("streamPassword",
+                                    args.size() > 0 ? args[0].toString() : juce::String(), nullptr);
+
+                  audioProcessor.startStream();
+                  complete({});
+              })
+              .withNativeFunction("stopStream", [this](const auto&, auto complete) {
+                  audioProcessor.stopStream();
+                  complete({});
+              })
+              .withNativeFunction("audioSetup", [](const auto&, auto complete) {
+                  // Device selection belongs to the standalone host, not the
+                  // processor. In a plugin the hook is null, the host owns
+                  // routing, and the panel hides these rows rather than showing
+                  // controls that would do nothing.
+                  complete(dawshare::StandaloneHooks::describeAudioSetup
+                               ? dawshare::StandaloneHooks::describeAudioSetup()
+                               : juce::var());
+              })
+              .withNativeFunction("setAudioSetup", [](const auto& args, auto complete) {
+                  if (dawshare::StandaloneHooks::applyAudioSetup && args.size() > 0)
+                      dawshare::StandaloneHooks::applyAudioSetup(args[0]);
+
+                  // Returns the state that resulted, not the state that was
+                  // asked for. Switching device renegotiates rate and buffer, so
+                  // the UI has to redraw from what the driver settled on or it
+                  // shows a selection the hardware refused.
+                  complete(dawshare::StandaloneHooks::describeAudioSetup
+                               ? dawshare::StandaloneHooks::describeAudioSetup()
+                               : juce::var());
+              })
+              .withNativeFunction("setMonitor", [this](const auto& args, auto complete) {
+                  audioProcessor.setMonitorEnabled(args.size() > 0 && (bool) args[0]);
+                  complete({});
+              })
+              .withNativeFunction("getMonitorState", [this](const auto&, auto complete) {
+                  // The UI has no other way to know which wrapper it is drawing
+                  // for, and the toggle is meaningless outside the standalone.
+                  auto* obj = new juce::DynamicObject();
+                  obj->setProperty("standalone",
+                                   audioProcessor.wrapperType
+                                       == juce::AudioProcessor::wrapperType_Standalone);
+                  obj->setProperty("monitor", audioProcessor.isMonitorEnabled());
+                  complete(juce::var(obj));
+              })
+              .withNativeFunction("setUiHeight", [this](const auto& args, auto complete) {
+                  if (args.size() > 0)
+                  {
+                      const auto wanted = juce::jlimit(minHeight, maxHeight, (int) args[0]);
+
+                      // Resizing a component has to happen on the message
+                      // thread, and this callback carries no such guarantee.
+                      juce::MessageManager::callAsync(
+                          [safeThis = juce::Component::SafePointer<DawShareEditor>(this), wanted]
+                          {
+                              if (safeThis != nullptr && safeThis->getHeight() != wanted)
+                                  safeThis->setSize(safeThis->getWidth(), wanted);
+                          });
+                  }
+                  complete({});
+              })
+              .withNativeFunction("meterLevels", [this](const auto&, auto complete) {
+                  // Deliberately separate from streamStatus: the meter wants
+                  // ~30Hz and status wants 1Hz, and building the status object
+                  // thirty times a second is pure waste.
+                  auto& pub = audioProcessor.getPublisher();
+                  juce::Array<juce::var> levels;
+                  levels.add (pub.getAndResetPeak (0));
+                  levels.add (pub.getAndResetPeak (1));
+                  complete (levels);
+              })
+              .withNativeFunction("streamStatus", [this](const auto&, auto complete) {
+                  auto& pub = audioProcessor.getPublisher();
+                  auto* obj = new juce::DynamicObject();
+                  obj->setProperty("state",    dawshare::StreamPublisher::describe(pub.getState()));
+                  obj->setProperty("shareUrl", pub.getShareUrl());
+                  obj->setProperty("error",    pub.getLastError());
+                  obj->setProperty("dropped",  pub.getDroppedBlockCount());
+                  obj->setProperty("listeners", pub.getListenerCount());
+                  obj->setProperty("locked",   pub.hasPassword());
+                  complete (juce::var (obj));
+              })
               .withNativeFunction("uiReady", [this](const auto&, auto complete) {
                   // The web UI mounted successfully; cancel the fallback and stop watching.
                   uiReady = true;
@@ -222,9 +324,12 @@ DawShareEditor::DawShareEditor(DawShareProcessor& p)
     fallbackView = std::make_unique<FallbackView>();
     addChildComponent(*fallbackView);
 
-    setResizable(true, true);
-    setResizeLimits(300, 200, 800, 600);
-    setSize(500, 400);
+    // Fixed width, no user resizing. The panel is a control surface with one
+    // column of content, so a draggable corner only ever produces a worse
+    // layout. Height follows the content instead: the web UI reports what it
+    // needs and the window grows or shrinks to match.
+    setResizable(false, false);
+    setSize(editorWidth, collapsedHeight);
 
     // Delay navigation for WebView2 async initialization on Windows
     juce::MessageManager::callAsync([safeThis = juce::Component::SafePointer<DawShareEditor>(this)]() {
@@ -253,7 +358,8 @@ DawShareEditor::~DawShareEditor()
 
 void DawShareEditor::paint(juce::Graphics& g)
 {
-    g.fillAll(juce::Colour(0xff1e1e1e));
+    // Only ever seen during a resize, behind a WebView that has not caught up.
+    g.fillAll(juce::Colour(dawshare::panelBackground));
 }
 
 void DawShareEditor::resized()
@@ -282,10 +388,11 @@ void DawShareEditor::pushVersion()
 
     if (juce::String (DAWSHARE_BUILD_CHANNEL) == "DEV")
     {
-        // Not a timestamp from CMake: that is evaluated at configure time, so
-        // it goes stale across incremental builds and starts lying about which
-        // binary is loaded. JUCE rebuilds its CompilationTime translation unit
-        // every build, so this changes whenever the plugin actually does.
+        // Not the timestamp baked into DAWSHARE_VERSION_STRING: that one is
+        // evaluated when CMake configures, so it goes stale across incremental
+        // builds and starts lying about which binary is loaded. JUCE rebuilds
+        // its CompilationTime translation unit every build, so this changes
+        // whenever the plugin actually does.
         label << " dev " << juce::Time::getCompilationDate().formatted ("%Y-%m-%d %H:%M");
     }
 

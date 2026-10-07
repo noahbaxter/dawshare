@@ -54,6 +54,13 @@ public:
         environment overrides it, which is how a local relay gets tested. */
     static juce::String serverUrl();
 
+    /** Standalone only: whether the captured audio is also sent to the output
+        device. Off by default, because you are normally already hearing the
+        source in the app you are capturing, and monitoring it a second time is
+        how a loopback device turns into a feedback loop. */
+    bool isMonitorEnabled() const noexcept { return monitorEnabled.load(std::memory_order_relaxed); }
+    void setMonitorEnabled(bool shouldMonitor);
+
 protected:
     // Call in prepareToPlay to enable smoothing for a parameter
     void enableSmoothing(const juce::String& paramId, double smoothingTimeSeconds = 0.02);
@@ -86,6 +93,7 @@ private:
     std::unordered_map<juce::String, juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear>> smoothers;
     double currentSampleRate = 44100.0;
     std::atomic<int> pendingLatencySamples { 0 };
+    std::atomic<bool> monitorEnabled { false };
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 

@@ -247,6 +247,15 @@ void DawShareProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
                             buffer.getNumSamples(),
                             streamGain);
 
+    // Standalone is a capture tool, not an insert. There is no downstream to
+    // feed, and the input is normally a loopback device carrying audio the
+    // user can already hear, so echoing it to the output device gains nothing
+    // and, on a real input, howls. The plugin builds are untouched: a plugin
+    // that swallowed its own bus would be broken.
+    if (wrapperType == wrapperType_Standalone
+        && ! monitorEnabled.load(std::memory_order_relaxed))
+        buffer.clear();
+
     blockProbe.endBlock(buffer, currentSampleRate);
 }
 
@@ -282,6 +291,8 @@ void DawShareProcessor::setStateInformation(const void* data, int sizeInBytes)
             kept[i] = apvts.state.getProperty(streamKeys[i]);
 
         apvts.replaceState(juce::ValueTree::fromXml(*xml));
+        monitorEnabled.store((bool) apvts.state.getProperty("monitor", false),
+                             std::memory_order_relaxed);
 
         if (wasLive)
         {
@@ -294,6 +305,14 @@ void DawShareProcessor::setStateInformation(const void* data, int sizeInBytes)
             startStream();
         }
     }
+}
+
+void DawShareProcessor::setMonitorEnabled(bool shouldMonitor)
+{
+    // Deliberately a state property rather than a parameter: it is meaningless
+    // outside the standalone, and a DAW should not see it as automatable.
+    monitorEnabled.store(shouldMonitor, std::memory_order_relaxed);
+    apvts.state.setProperty("monitor", shouldMonitor, nullptr);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

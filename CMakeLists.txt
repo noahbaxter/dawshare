@@ -122,6 +122,7 @@ target_sources(DawShare
     PRIVATE
         src/PluginProcessor.cpp
         src/PluginEditor.cpp
+        src/StandaloneHooks.cpp
         src/audio/PcmStreamEncoder.cpp
         src/net/StreamPublisher.cpp
 )

@@ -8,20 +8,72 @@
 </head>
 <body>
     <div class="container">
-        <h1>DawShare</h1>
-        <div class="version">
-            <span id="update-indicator">!</span>
-            <span id="version-num"></span>
+        <header>
+            <h1>DawShare</h1>
+            <span class="version">
+                <span id="update-indicator">!</span>
+                <span id="version-num"></span>
+            </span>
+        </header>
+
+        <button id="go-live">START</button>
+
+        <div class="share">
+            <button id="share-link" title="Open in your browser" disabled>Your link appears when you start</button>
+            <button id="copy" disabled>Copy link</button>
         </div>
 
-        <div class="control-group">
-            <label for="gain-slider">Gain</label>
-            <input type="range" id="gain-slider" min="0" max="1" step="0.001" value="0.5">
-            <span class="value-display" id="gain-value">0.0 dB</span>
+        <label class="gain" title="Trims what listeners receive. Your DAW's audio passes through unchanged. Double-click to reset.">
+            Stream gain
+            <input type="range" id="gain-slider" min="0" max="1" step="0.001" value="0.833">
+            <output id="gain-value">0.0 dB</output>
+        </label>
+
+        <div class="meter" id="meter">
+            <div class="meter__row"><i></i></div>
+            <div class="meter__row"><i></i></div>
         </div>
+
+        <div class="status">
+            <span><span class="dot" id="dot"></span><span id="status-text">Offline</span></span>
+            <span class="status__right">
+                <svg id="lock" viewBox="0 0 16 16" aria-label="Password protected" hidden>
+                    <title>Password protected</title>
+                    <rect x="3" y="7" width="10" height="7" rx="1.5"/>
+                    <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none"/>
+                </svg>
+                <span id="status-count"></span>
+            </span>
+        </div>
+
+        <details id="settings">
+            <summary>Settings</summary>
+
+            <label class="row">Password
+                <input id="password" placeholder="None" spellcheck="false" autocomplete="off">
+            </label>
+            <p class="hint" id="live-hint" hidden>Stop the stream to change the password.</p>
+
+            <!-- Standalone only. A DAW owns device routing; showing these there
+                 would offer a choice the host overrules. -->
+            <label class="row standalone" hidden>Input
+                <select id="audio-input"></select>
+            </label>
+            <label class="row standalone" hidden>Output
+                <select id="audio-output"></select>
+            </label>
+            <label class="row standalone" hidden>Sample rate
+                <select id="audio-rate"></select>
+            </label>
+            <label class="row standalone" hidden>Buffer
+                <select id="audio-buffer"></select>
+            </label>
+            <label class="row standalone" hidden>Monitor input
+                <input id="monitor" type="checkbox">
+            </label>
+        </details>
     </div>
 
-    <!-- Update prompt overlay -->
     <div id="update-prompt-overlay">
         <div class="update-prompt">
             <div class="update-prompt__title">Update Available</div>
