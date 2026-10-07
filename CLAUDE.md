@@ -44,6 +44,18 @@ New JS/CSS/images need registration in two places or the build silently breaks:
 - Releases: add a `## [x.y.z]` section to `CHANGELOG.md`, set `VERSION`, tag
   `vx.y.z`, push. The noahbaxter/_plugins hub builds, signs, and publishes.
 
+## Standalone-only code
+
+`src/PluginEditor.cpp` and everything else in `target_sources(DawShare ...)` compiles
+into the shared library **once**, with `JucePlugin_Build_Standalone` always `0`. A
+`#if JucePlugin_Build_Standalone` block there compiles to nothing in every format,
+silently. Standalone-only behaviour goes in `src/StandaloneApp.cpp` (built only into
+the `DawShare_Standalone` target) and is reached from shared code through
+`src/StandaloneHooks.h`, which is null in plugin builds.
+
+`juce_StandaloneFilterWindow.h` is not self-contained: include the same preamble
+JUCE's own standalone TU uses, or you get "undeclared identifier 'std'".
+
 ## Rules
 
 - Don't run build/test commands -- tell me to run them

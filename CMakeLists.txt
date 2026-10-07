@@ -159,6 +159,15 @@ target_compile_definitions(DawShare
         DAWSHARE_RELAY_URL="${DAWSHARE_RELAY_URL}"
 )
 
+# Replace JUCE's stock standalone shell with ours: native title bar, no Options
+# button, no feedback-loop strip. JUCE still supplies main() and calls
+# juce_CreateApplication(), which StandaloneApp.cpp defines.
+if("Standalone" IN_LIST DAWSHARE_FORMATS AND TARGET DawShare_Standalone)
+    target_sources(DawShare_Standalone PRIVATE src/StandaloneApp.cpp)
+    target_compile_definitions(DawShare_Standalone
+        PRIVATE JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
+endif()
+
 # =============================================================================
 # WebSocket client
 # =============================================================================
