@@ -122,6 +122,7 @@ target_sources(DawShare
     PRIVATE
         src/PluginProcessor.cpp
         src/PluginEditor.cpp
+        src/audio/PcmStreamEncoder.cpp
 )
 
 # Binary data for web files

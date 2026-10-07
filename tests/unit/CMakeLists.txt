@@ -25,7 +25,9 @@ set(PROJECT_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
 add_executable(unit_tests
     test_parameters.cpp
     test_version_compare.cpp
+    test_pcm_encoder.cpp
     ${PROJECT_SRC_DIR}/PluginProcessor.cpp
+    ${PROJECT_SRC_DIR}/audio/PcmStreamEncoder.cpp
 )
 
 target_include_directories(unit_tests PRIVATE
